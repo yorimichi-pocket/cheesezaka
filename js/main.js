@@ -1,7 +1,7 @@
-import * as S from './sim.js?v=6d88a3f1';
-import { View } from './render.js?v=6d88a3f1';
-import { Net, Remote, pack, newCode } from './net.js?v=6d88a3f1';
-import { sfx, unlock, setMute, muted } from './sound.js?v=6d88a3f1';
+import * as S from './sim.js?v=c36de10a';
+import { View } from './render.js?v=c36de10a';
+import { Net, Remote, pack, newCode } from './net.js?v=c36de10a';
+import { sfx, unlock, setMute, muted } from './sound.js?v=c36de10a';
 
 const $ = (id) => document.getElementById(id);
 const show = (id) => { for (const e of document.querySelectorAll('.screen')) e.hidden = e.id !== id; document.body.classList.toggle('playing', !id); };
@@ -60,7 +60,7 @@ const iAmCheese = (round) => (solo ? solo === 'cheese' : (round === 0) === host)
 function prepare(m, seed, round, results) {
   const c = new S.Course(seed), ch = iAmCheese(round);
   const cheese = S.newCheese(c), chaser = S.newChaser(c, -S.RULES.startGap);
-  if (solo && ch) chaser.cpu = { i: 9, r: S.rng(seed + 5), speed: 0.97, off: 0, offT: 0, aim: 0 };
+  if (solo && ch) chaser.cpu = { i: 9, r: S.rng(seed + 5), speed: 0.98, off: 0, offT: 0, aim: 0 };
   G = { m, seed, round, results, c, ch, cheese, chaser, cpus: [], rem: null, remCpu: [], phase: 'wait', goAt: 0, acc: 0, left: S.RULES.time, beep: 4, oppSt: 'run' };
   if (solo && !ch) G.bot = S.newCheeseBot(seed);
   if (!solo) G.rem = new Remote(ch ? chaser : cheese);

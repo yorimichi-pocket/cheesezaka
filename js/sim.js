@@ -203,7 +203,7 @@ export function steer(c, e, want, look, rad) {
 
 export function newCpu(c, z, i, seed) {
   const r = rng(seed ^ (7919 * (i + 1)));
-  const e = newChaser(c, 0, { i, r, speed: 0.85 + 0.012 * i, off: 0, offT: 0, aim: 0 });
+  const e = newChaser(c, 0, { i, r, speed: 0.865 + 0.012 * i, off: 0, offT: 0, aim: 0 });
   placeBehind(c, e, z);
   return e;
 }
@@ -214,11 +214,11 @@ export function cpuThink(c, e, z, dt = DT) {
   a.offT -= dt;
   if (a.offT <= 0) { a.offT = 1 + a.r() * 1.5; a.off = (a.r() * 2 - 1) * 2.6; }
   const gap = z.s - e.s;
-  const off = gap < 5 ? a.off * 0.35 : a.off;
-  const inp = { x: steer(c, e, (gap > 25 ? 0 : z.x - c.center(z.s)) + off, Math.max(13, e.vs * 0.95), CHASER.r), y: gap < -1 ? -1 : 1, pounce: false };
+  const off = gap < 5 ? a.off * 0.31 : a.off;
+  const inp = { x: steer(c, e, (gap > 25 ? 0 : z.x - c.center(z.s) + clamp((z.vx - c.bend(z.s) * z.vs) * 0.05, -2, 2)) + off, Math.max(13, e.vs * 0.95), CHASER.r), y: gap < -1 ? -1 : 1, pounce: false };
   if (e.st === 'run' && gap > 0.2 && gap < 3.2 && Math.abs(z.x - e.x) < 1.5) {
     a.aim += dt;
-    if (a.aim > 0.28) { inp.pounce = true; a.aim = 0; }
+    if (a.aim > 0.24) { inp.pounce = true; a.aim = 0; }
   } else a.aim = 0;
   return inp;
 }
