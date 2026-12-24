@@ -2,7 +2,7 @@
 // 座標: s=坂に沿った距離(m), x=横位置(m), h=地面からの高さ(m)
 export const DT = 1 / 60;
 export const RULES = {
-  time: 90, startGap: 15, respawnGap: 20, lostGap: 40, lostAhead: 12,
+  time: 90, startGap: 15, spawnGap: 20, dashFrom: 14, dashFull: 38, dashMax: 0.35,
   cpuEvery: 100, cpuMax: 5, missTime: 1.5, tripTime: 1.0, safeHeight: 1.2,
 };
 const G = 20;
@@ -138,7 +138,7 @@ export function stepCheese(c, e, inp, dt = DT) {
 
 export function stepChaser(c, e, inp, dt = DT) {
   e.ev = '';
-  const p = CHASER, k = e.cpu ? e.cpu.speed : 1;
+  const p = CHASER, k = (e.cpu ? e.cpu.speed : 1) * (1 + dash(e));
   e.t -= dt; e.ghostT -= dt;
   if (e.ghostT <= 0) e.ghost = -1;
   if (e.st === 'miss' || e.st === 'trip') {
@@ -149,7 +149,7 @@ export function stepChaser(c, e, inp, dt = DT) {
   } else {
     let tgt = (inp.y >= 0 ? p.cruise + (p.max - p.cruise) * inp.y : p.cruise + (p.cruise - p.slow) * inp.y) * k;
     if (e.bush) tgt = Math.min(tgt, 8);
-    e.vs = toward(e.vs, tgt, (e.vs < tgt ? 13 * (1.12 - e.vs / p.max) : e.bush ? 32 : inp.y < 0 ? 13 : 6) * dt);
+    e.vs = toward(e.vs, tgt, (e.vs < tgt ? 13 * (1.12 - e.vs / (p.max * Math.max(1, k))) : e.bush ? 32 : inp.y < 0 ? 13 : 6) * dt);
     e.vx = toward(e.vx, inp.x * p.lat + c.bend(e.s) * e.vs, p.latAcc * dt);
     if (inp.pounce) { e.st = 'lunge'; e.t = 0.42; e.vs = Math.max(e.vs, 9) + (e.cpu ? 4 : 6); e.vy = 4; e.h = 0.05; e.ev = 'lunge'; }
   }
@@ -172,15 +172,16 @@ export function stepChaser(c, e, inp, dt = DT) {
 export const catches = (ch, z) =>
   ch.st === 'lunge' && z.h < RULES.safeHeight && Math.abs(ch.s - z.s) < 1.6 && Math.abs(ch.x - z.x) < 1.35;
 
-export const isLost = (ch, z) => z.s - ch.s > RULES.lostGap || ch.s - z.s > RULES.lostAhead;
+// 追い上げダッシュ: 離されるほど速くなる(e.lead = チーズまでの距離)
+export const dash = (e) => RULES.dashMax * clamp(((e.lead || 0) - RULES.dashFrom) / (RULES.dashFull - RULES.dashFrom), 0, 1);
 
-export function respawn(c, e, z) {
-  const s = z.s - RULES.respawnGap;
+export function placeBehind(c, e, z) {
+  const s = z.s - RULES.spawnGap;
   let x = c.center(s);
   const obs = c.near(s - 3, s + 9);
   for (const u of [0, 2, -2, 4, -4, 6, -6])
     if (!obs.some((o) => Math.abs(o.x - (c.center(o.s) + u)) < o.hw + 0.8)) { x = c.center(s) + u; break; }
-  Object.assign(e, { s, x, h: 0, vy: 0, vs: Math.max(8, Math.min(z.vs, CHASER.max)), vx: 0, st: 'run', t: 0, ev: 'respawn' });
+  Object.assign(e, { s, x, h: 0, vy: 0, vs: Math.max(8, Math.min(z.vs, CHASER.max)), vx: 0, st: 'run', t: 0, ev: '' });
 }
 
 // 障害物をよけつつ want へ寄る横入力(-1..1)
@@ -201,17 +202,14 @@ export function steer(c, e, want, look, rad) {
 
 export function newCpu(c, z, i, seed) {
   const r = rng(seed ^ (7919 * (i + 1)));
-  const e = newChaser(c, 0, { i, r, speed: 0.85 + 0.012 * i, wait: 0, off: 0, offT: 0, aim: 0 });
-  respawn(c, e, z);
+  const e = newChaser(c, 0, { i, r, speed: 0.85 + 0.012 * i, off: 0, offT: 0, aim: 0 });
+  placeBehind(c, e, z);
   return e;
 }
 
 export function cpuThink(c, e, z, dt = DT) {
   const a = e.cpu;
-  if (isLost(e, z)) {
-    a.wait += dt;
-    if (a.wait > 1.5) { a.wait = 0; respawn(c, e, z); }
-  }
+  e.lead = z.s - e.s;
   a.offT -= dt;
   if (a.offT <= 0) { a.offT = 1 + a.r() * 1.5; a.off = (a.r() * 2 - 1) * 2.6; }
   const gap = z.s - e.s;
@@ -239,6 +237,6 @@ export function cheeseThink(c, z, foes, b, dt = DT) {
     want += b.side * 4;
   }
   b.near = near;
-  b.q.push({ x: steer(c, z, want, b.look, CHEESE.r), y: b.brake > 0 ? -0.6 : Math.max(0.2, 0.9 - b.age / 90) }); // だんだん疲れて遅くなる
+  b.q.push({ x: steer(c, z, want, b.look, CHEESE.r), y: b.brake > 0 ? -0.6 : Math.max(-0.15, 0.6 - b.age / 50) }); // だんだん疲れて遅くなる
   return b.q.length > 10 ? b.q.shift() : { x: 0, y: 1 };
 }

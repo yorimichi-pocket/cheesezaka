@@ -1,7 +1,7 @@
-import * as S from './sim.js?v=7e4159da';
-import { View } from './render.js?v=7e4159da';
-import { Net, Remote, pack, newCode } from './net.js?v=7e4159da';
-import { sfx, unlock, setMute, muted } from './sound.js?v=7e4159da';
+import * as S from './sim.js?v=b907be05';
+import { View } from './render.js?v=b907be05';
+import { Net, Remote, pack, newCode } from './net.js?v=b907be05';
+import { sfx, unlock, setMute, muted } from './sound.js?v=b907be05';
 
 const $ = (id) => document.getElementById(id);
 const show = (id) => { for (const e of document.querySelectorAll('.screen')) e.hidden = e.id !== id; document.body.classList.toggle('playing', !id); };
@@ -60,7 +60,7 @@ const iAmCheese = (round) => (solo ? solo === 'cheese' : (round === 0) === host)
 function prepare(m, seed, round, results) {
   const c = new S.Course(seed), ch = iAmCheese(round);
   const cheese = S.newCheese(c), chaser = S.newChaser(c, -S.RULES.startGap);
-  if (solo && ch) chaser.cpu = { i: 9, r: S.rng(seed + 5), speed: 0.97, wait: 0, off: 0, offT: 0, aim: 0 };
+  if (solo && ch) chaser.cpu = { i: 9, r: S.rng(seed + 5), speed: 0.97, off: 0, offT: 0, aim: 0 };
   G = { m, seed, round, results, c, ch, cheese, chaser, cpus: [], rem: null, remCpu: [], phase: 'wait', goAt: 0, acc: 0, left: S.RULES.time, beep: 4, oppSt: 'run' };
   if (solo && !ch) G.bot = S.newCheeseBot(seed);
   if (!solo) G.rem = new Remote(ch ? chaser : cheese);
@@ -247,12 +247,12 @@ function hud(dt) {
   toastT -= dt; if (toastT <= 0) $('toast').textContent = '';
   // チーズ側: カメラに映らない後ろの追っ手を下端に出す
   chips.forEach((el, i) => {
-    const e = all[i], d = e ? z.s - e.s : 0, on = G.ch && G.phase === 'run' && e && d > 1.5 && d < 30;
+    const e = all[i], d = e ? z.s - e.s : 0, on = G.phase === 'run' && e && (G.ch ? d > 1.5 && d < 30 : i === 0 && d < -2);
     el.hidden = !on; if (!on) return;
-    const x = 50 + Math.max(-44, Math.min(44, (e.x - z.x) * 6));
-    el.style.left = `${x}%`; el.style.transform = `translateX(-50%) scale(${1.25 - d / 50})`; el.style.opacity = 1.15 - d / 32; el.style.zIndex = 99 - Math.round(d);
-    const t = `▲ ${Math.round(d)}m`; if (el.textContent !== t) el.textContent = t;
-    el.classList.toggle('near', d < 5);
+    const x = 50 + Math.max(-44, Math.min(44, (e.x - z.x) * (G.ch ? 6 : -6)));
+    el.style.left = `${x}%`; el.style.transform = `translateX(-50%) scale(${1.25 - Math.abs(d) / 50})`; el.style.opacity = G.ch ? 1.15 - d / 32 : 1; el.style.zIndex = 99 - Math.round(d);
+    const t = G.ch ? `▲ ${Math.round(d)}m` : `▼ チーズは後ろ ${Math.round(-d)}m`; if (el.textContent !== t) el.textContent = t;
+    el.classList.toggle('near', G.ch && d < 5);
   });
 }
 
@@ -266,16 +266,20 @@ function feel(e) {
   if (e.ev !== 'jump' && e.ev !== 'lunge') view.puff(e.s, e.x);
 }
 
-function regain() {
+function chase(inp) { // 自分が追っ手のとき
   const { c, cheese: z, chaser: h } = G;
-  if (S.isLost(h, z)) { S.respawn(c, h, z); view.snap = true; toast('チーズの後ろに復帰'); }
+  h.lead = z.s - h.s;
+  const d = S.dash(h) > 0.06;
+  if (d && !G.dash && h.st === 'run') { G.dash = true; toast('追い上げダッシュ！'); sfx('jump'); }
+  if (h.lead < S.RULES.dashFrom) G.dash = false;
+  S.stepChaser(c, h, inp); feel(h);
 }
 function step(inp) {
   const { c, cheese: z, chaser: h } = G;
   if (G.ch || solo) {
     if (G.ch) { S.stepCheese(c, z, inp); feel(z); } else {
       S.stepCheese(c, z, S.cheeseThink(c, z, [h, ...G.cpus], G.bot));
-      S.stepChaser(c, h, inp); feel(h); regain();
+      chase(inp);
     }
     if (solo && G.ch) S.stepChaser(c, h, S.cpuThink(c, h, z));
     if (!G.bot && G.cpus.length < S.cpuCount(z.s)) { G.cpus.push(S.newCpu(c, z, G.cpus.length, G.seed)); toast('CPUの追っ手が増えた！'); }
@@ -283,8 +287,7 @@ function step(inp) {
     if (solo && S.catches(h, z)) return endAsCheese(G.ch ? 'cpu' : 'human');
     for (const e of G.cpus) if (S.catches(e, z)) return endAsCheese('cpu');
   } else {
-    S.stepChaser(c, h, inp); feel(h);
-    regain();
+    chase(inp);
     if (S.catches(h, z) && G.rem.stale < 700) { G.phase = 'claim'; G.claimT = performance.now(); net.send({ k: 'catch', m: G.m, r: G.round }); }
   }
 }
@@ -307,7 +310,7 @@ function demo(dt, now) {
   const { c, z, p } = dm;
   for (dm.acc += dt; dm.acc >= S.DT; dm.acc -= S.DT) {
     S.stepCheese(c, z, { x: S.steer(c, z, 0, 20, 0.8), y: -0.45 });
-    p.forEach((e, i) => { S.stepChaser(c, e, { x: S.steer(c, e, z.x - c.center(z.s) + [-2.4, 2.2, -3.8][i], 14, 0.6), y: z.s + [0.5, 2, -1.5][i] > e.s ? 0.6 : -0.9, pounce: false }); if (z.s - e.s > 14) S.respawn(c, e, z); });
+    p.forEach((e, i) => { S.stepChaser(c, e, { x: S.steer(c, e, z.x - c.center(z.s) + [-2.4, 2.2, -3.8][i], 14, 0.6), y: z.s + [0.5, 2, -1.5][i] > e.s ? 0.6 : -0.9, pounce: false }); if (z.s - e.s > 14) S.placeBehind(c, e, z); });
   }
   view.draw({ me: 'cheese', cheese: z, chaser: p[0], cpus: p.slice(1) }, dt, now / 1000);
 }

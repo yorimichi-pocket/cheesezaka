@@ -1,7 +1,7 @@
-import * as T from '../vendor/three.min.js?v=7e4159da';
-import { rng } from './sim.js?v=7e4159da';
-import { textures, wrapMat, mesh, noise, clamp, mix, smooth, smin } from './sculpt.js?v=7e4159da';
-import { Runner } from './runner.js?v=7e4159da';
+import * as T from '../vendor/three.min.js?v=b907be05';
+import { rng } from './sim.js?v=b907be05';
+import { textures, wrapMat, mesh, noise, clamp, mix, smooth, smin } from './sculpt.js?v=b907be05';
+import { Runner } from './runner.js?v=b907be05';
 
 const CH = 26, HAZE = 0x9dbcc4, UP = new T.Vector3(0, 1, 0);
 const SUN = new T.Vector3(-0.52, 0.72, 0.3).normalize();
@@ -296,7 +296,7 @@ export class View {
     const all = [v.chaser, ...v.cpus];
     this.people.forEach((p, i) => {
       const e = all[i]; p.root.visible = !!e; if (!e) return;
-      p.pose(e, dt, v.still);
+      p.pose(e, dt, v.still, clamp((this.y(e.s - 0.5, e.x) - this.y(e.s + 0.5, e.x)), -0.1, 0.55));
       p.root.position.set(e.x, this.y(e.s, e.x) + (v.still ? 0 : e.h * 0.7), -e.s); p.root.rotation.set(0, -Math.atan2(e.vx, Math.max(8, e.vs)) * 0.9, 0);
       if (e.st === 'miss' || e.st === 'trip' || v.still) { this.normal(e.s, e.x, V2, 0.6); p.root.quaternion.premultiply(D.quaternion.setFromUnitVectors(UP, V2)); }
       if (e.st === 'miss' && e.vs > 5 && Math.random() < dt * 25) this.puff(e.s, e.x, 0.05, 2);
