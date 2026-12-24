@@ -225,3 +225,20 @@ export function cpuThink(c, e, z, dt = DT) {
 }
 
 export const cpuCount = (dist) => Math.min(RULES.cpuMax, Math.floor(dist / RULES.cpuEvery));
+
+// 1人用: 逃げるチーズ。近い追っ手から横へ逃げ、少し遅れて反応する
+export const newCheeseBot = (seed) => ({ r: rng(seed ^ 0x5bd1e995), q: [], t: 0, look: 18, side: 1, brake: 0, age: 0 });
+export function cheeseThink(c, z, foes, b, dt = DT) {
+  b.t -= dt; b.brake -= dt; b.age += dt;
+  if (b.t <= 0) { b.t = 0.7 + b.r() * 1.3; b.look = 9 + b.r() * 11; } // 先読みのむらで時々ぶつかる
+  let want = z.x - c.center(z.s), near = null;
+  for (const e of foes) { const d = z.s - e.s; if (d > -1 && d < 7 && e.st === 'run' && (!near || e.s > near.s)) near = e; }
+  if (near) {
+    if (near !== b.near) { b.side = z.x > near.x ? 1 : -1; if (b.r() < 0.25) b.brake = 0.5; }
+    const w = c.half(z.s) - 2; if (want * b.side > w) b.side *= -1; // 柵ぎわでは切り返す
+    want += b.side * 4;
+  }
+  b.near = near;
+  b.q.push({ x: steer(c, z, want, b.look, CHEESE.r), y: b.brake > 0 ? -0.6 : Math.max(0.2, 0.9 - b.age / 90) }); // だんだん疲れて遅くなる
+  return b.q.length > 10 ? b.q.shift() : { x: 0, y: 1 };
+}

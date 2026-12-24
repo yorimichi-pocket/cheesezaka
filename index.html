@@ -31,7 +31,7 @@
   <div class="btns">
     <button id="join" class="main" hidden>参加する</button>
     <button id="make" class="main">部屋を作る</button>
-    <button id="solo">ひとりで練習</button>
+    <div id="solos"><small>ひとりで遊ぶ</small><button id="solo">チーズで逃げる</button><button id="soloC">追っ手で追う</button></div>
   </div>
   <details><summary>遊び方</summary>
   <dl>
@@ -57,7 +57,7 @@
 
 <main class="screen" id="result" hidden>
   <h2 id="verdict"></h2>
-  <div class="row"><span>あなた</span><b id="distA"></b><div class="bar"><div id="barA"></div></div></div>
+  <div class="row"><span id="whoA">あなた</span><b id="distA"></b><div class="bar"><div id="barA"></div></div></div>
   <div class="row"><span>相手</span><b id="distB"></b><div class="bar"><div id="barB" class="foe"></div></div></div>
   <button id="again" class="main">もう1回</button>
   <p id="againNote"></p>

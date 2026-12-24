@@ -55,13 +55,14 @@ function input() {
 }
 
 // ---------- 試合 ----------
-const iAmCheese = (round) => solo || (round === 0) === host;
+const iAmCheese = (round) => (solo ? solo === 'cheese' : (round === 0) === host); // solo: false / 'cheese' / 'chaser'
 
 function prepare(m, seed, round, results) {
   const c = new S.Course(seed), ch = iAmCheese(round);
   const cheese = S.newCheese(c), chaser = S.newChaser(c, -S.RULES.startGap);
-  if (solo) chaser.cpu = { i: 9, r: S.rng(seed + 5), speed: 0.97, wait: 0, off: 0, offT: 0, aim: 0 };
+  if (solo && ch) chaser.cpu = { i: 9, r: S.rng(seed + 5), speed: 0.97, wait: 0, off: 0, offT: 0, aim: 0 };
   G = { m, seed, round, results, c, ch, cheese, chaser, cpus: [], rem: null, remCpu: [], phase: 'wait', goAt: 0, acc: 0, left: S.RULES.time, beep: 4, oppSt: 'run' };
+  if (solo && !ch) G.bot = S.newCheeseBot(seed);
   if (!solo) G.rem = new Remote(ch ? chaser : cheese);
   pounce = false;
   view.setCourse(c);
@@ -93,12 +94,12 @@ function newMatch() {
 
 function finish(dist, why) { // どちらの端末でも、確定した記録で1回だけ呼ぶ
   if (!G || G.phase === 'over') return;
-  G.phase = 'over'; G.results[G.round] = dist;
+  G.phase = 'over'; G.why = why; G.results[G.round] = dist;
   sfx(why === 'time' ? 'win' : 'catch'); view.shake = 1;
   view.puff(G.cheese.s, G.cheese.x, 0.6, 14);
   const g = G;
   $('count').textContent = ''; $('intro').hidden = true;
-  $('big').textContent = why === 'time' ? '逃げきった！' : why === 'cpu' ? 'CPUに捕まった！' : '捕まった！';
+  $('big').textContent = why === 'time' ? (G.ch ? '逃げきった！' : '逃げられた！') : !G.ch ? (why === 'cpu' ? 'CPUが捕まえた！' : '捕まえた！') : why === 'cpu' ? 'CPUに捕まった！' : '捕まった！';
   $('bigsub').textContent = `${m1(dist)} m`;
   $('banner').hidden = false;
   setTimeout(() => {
@@ -118,14 +119,15 @@ function result(g) {
   G = null; hideHud();
   show('result');
   const a = g.results[host || solo ? 0 : 1], b = g.results[host ? 1 : 0];
-  $('barB').parentElement.hidden = solo;
-  if (solo) $('verdict').textContent = '記録';
+  $('barB').closest('.row').hidden = solo;
+  $('whoA').textContent = !solo ? 'あなた' : g.ch ? '逃げた距離' : 'チーズが逃げた距離';
+  if (solo) $('verdict').textContent = g.ch ? '記録' : g.why === 'human' ? '捕まえた！' : '逃げられた';
   else { $('verdict').textContent = a > b ? 'あなたの勝ち！' : a < b ? 'あなたの負け' : '引き分け'; sfx(a >= b ? 'win' : 'lose'); }
   const top = Math.max(a, solo ? 0 : b, 1);
   $('distA').textContent = `${m1(a)} m`; $('barA').style.width = `${(a / top) * 100}%`;
   if (!solo) { $('distB').textContent = `${m1(b)} m`; $('barB').style.width = `${(b / top) * 100}%`; }
   $('again').disabled = false; $('again').textContent = 'もう1回';
-  $('againNote').textContent = solo ? '' : again[1] ? '相手はもう1回を希望しています' : '新しいコースで対戦します';
+  $('againNote').textContent = solo ? (g.ch ? '' : '短い距離で捕まえるほど上手です') : again[1] ? '相手はもう1回を希望しています' : '新しいコースで対戦します';
 }
 function checkAgain() {
   if (again[0] && again[1] && host) newMatch();
@@ -190,7 +192,7 @@ $('copy').onclick = async () => {
   $('copy').textContent = 'コピーしました'; setTimeout(() => { $('copy').textContent = 'リンクをコピー'; }, 1800);
 };
 $('start').onclick = () => { unlock(); if (net?.live) newMatch(); };
-$('solo').onclick = () => { unlock(); solo = true; host = true; newMatch(); };
+for (const [id, role] of [['solo', 'cheese'], ['soloC', 'chaser']]) $(id).onclick = () => { unlock(); solo = role; host = true; newMatch(); };
 $('join').onclick = () => { unlock(); solo = false; host = false; connect(location.hash.slice(1)); };
 const home = () => {
   net?.close(); net = null; G = null; solo = false; hideHud();
@@ -203,7 +205,7 @@ const label = () => { $('mute').textContent = muted() ? '音 オフ' : '音 オ�
 label();
 function top0() {
   const inv = /^#[a-z2-9]{8}$/.test(location.hash);
-  $('join').hidden = !inv; $('make').hidden = inv; $('solo').hidden = inv; $('invited').hidden = !inv;
+  $('join').hidden = !inv; $('make').hidden = inv; $('solos').hidden = inv; $('invited').hidden = !inv;
   show('title');
 }
 addEventListener('hashchange', () => { if (!G && !net) top0(); });
@@ -241,18 +243,25 @@ function feel(e) {
   if (e.ev !== 'jump' && e.ev !== 'lunge') view.puff(e.s, e.x);
 }
 
+function regain() {
+  const { c, cheese: z, chaser: h } = G;
+  if (S.isLost(h, z)) { S.respawn(c, h, z); view.snap = true; toast('チーズの後ろに復帰'); }
+}
 function step(inp) {
   const { c, cheese: z, chaser: h } = G;
-  if (G.ch) {
-    S.stepCheese(c, z, inp); feel(z);
-    if (solo) S.stepChaser(c, h, S.cpuThink(c, h, z));
-    if (G.cpus.length < S.cpuCount(z.s)) { G.cpus.push(S.newCpu(c, z, G.cpus.length, G.seed)); toast('CPUの追っ手が増えた！'); }
+  if (G.ch || solo) {
+    if (G.ch) { S.stepCheese(c, z, inp); feel(z); } else {
+      S.stepCheese(c, z, S.cheeseThink(c, z, [h, ...G.cpus], G.bot));
+      S.stepChaser(c, h, inp); feel(h); regain();
+    }
+    if (solo && G.ch) S.stepChaser(c, h, S.cpuThink(c, h, z));
+    if (!G.bot && G.cpus.length < S.cpuCount(z.s)) { G.cpus.push(S.newCpu(c, z, G.cpus.length, G.seed)); toast('CPUの追っ手が増えた！'); }
     for (const e of G.cpus) S.stepChaser(c, e, S.cpuThink(c, e, z));
+    if (solo && S.catches(h, z)) return endAsCheese(G.ch ? 'cpu' : 'human');
     for (const e of G.cpus) if (S.catches(e, z)) return endAsCheese('cpu');
-    if (solo && S.catches(h, z)) return endAsCheese('cpu');
   } else {
     S.stepChaser(c, h, inp); feel(h);
-    if (S.isLost(h, z)) { S.respawn(c, h, z); view.snap = true; toast('チーズの後ろに復帰'); }
+    regain();
     if (S.catches(h, z) && G.rem.stale < 700) { G.phase = 'claim'; G.claimT = performance.now(); net.send({ k: 'catch', m: G.m, r: G.round }); }
   }
 }
@@ -295,11 +304,11 @@ function frame() {
     }
   }
   if (G.phase === 'run') {
-    if (G.ch) G.left = (G.endAt - now) / 1000; else G.left -= dt;
+    if (G.ch || solo) G.left = (G.endAt - now) / 1000; else G.left -= dt;
     G.acc += dt;
     const inp = input();
     while (G.acc >= S.DT && G.phase === 'run') { G.acc -= S.DT; step(inp); inp.pounce = false; }
-    if (G.phase === 'run' && G.ch && G.left <= 0) endAsCheese('time');
+    if (G.phase === 'run' && (G.ch || solo) && G.left <= 0) endAsCheese('time');
   }
   if (G.rem && G.phase !== 'over') {
     Object.assign(G.ch ? G.chaser : G.cheese, G.rem.step(dt));

@@ -58,3 +58,6 @@ details{width:100%}
 summary{cursor:pointer;list-style:none;font-weight:800;font-size:15px;background:#fff8e4e8;border-radius:12px;padding:10px 16px;width:fit-content;margin:0 auto 10px}
 summary::-webkit-details-marker{display:none}
 body:not(.ready) .btns{opacity:.45;pointer-events:none}
+#solos{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#solos small{grid-column:1/-1;font-weight:800;font-size:14px;color:#fff;text-shadow:0 1px 3px #000b,0 0 10px #0008}
+#solos button{padding:0 6px;font-size:16px}
