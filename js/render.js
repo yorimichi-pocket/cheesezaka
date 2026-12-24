@@ -1,7 +1,7 @@
-import * as T from '../vendor/three.min.js?v=b907be05';
-import { rng } from './sim.js?v=b907be05';
-import { textures, wrapMat, mesh, noise, clamp, mix, smooth, smin } from './sculpt.js?v=b907be05';
-import { Runner } from './runner.js?v=b907be05';
+import * as T from '../vendor/three.min.js?v=6d88a3f1';
+import { rng } from './sim.js?v=6d88a3f1';
+import { textures, wrapMat, mesh, noise, clamp, mix, smooth, smin } from './sculpt.js?v=6d88a3f1';
+import { Runner } from './runner.js?v=6d88a3f1';
 
 const CH = 26, HAZE = 0x9dbcc4, UP = new T.Vector3(0, 1, 0);
 const SUN = new T.Vector3(-0.52, 0.72, 0.3).normalize();
@@ -10,15 +10,15 @@ const D = new T.Object3D(), V1 = new T.Vector3(), V2 = new T.Vector3();
 // 遠景: 坂の下に広がる谷、もや、雲
 function sky() {
   const m = new T.ShaderMaterial({
-    side: T.BackSide, depthWrite: false, depthTest: false, fog: false,
+    side: T.BackSide, depthWrite: false, fog: false,
     uniforms: { haze: { value: new T.Color(HAZE) }, sun: { value: SUN }, t: { value: 0 } },
-    vertexShader: 'varying vec3 d; void main(){ d = position; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+    vertexShader: 'varying vec3 d; void main(){ d = position; gl_Position = (projectionMatrix*modelViewMatrix*vec4(position,1.)).xyww; }',
     fragmentShader: `varying vec3 d; uniform vec3 haze, sun; uniform float t;
       float h(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
       float n(vec2 p){ vec2 i=floor(p),f=fract(p); f*=f*(3.-2.*f); return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y); }
       float fb(vec2 p){ float s=0.,a=.5; for(int i=0;i<5;i++){ s+=a*n(p); p=p*2.03+7.; a*=.5; } return s; }
       void main(){ vec3 v=normalize(d); float e=v.y, az=atan(v.x,-v.z); vec3 c;
-        float r1=.012+.05*fb(vec2(az*3.+4.,1.)), r2=-.012+.045*fb(vec2(az*5.+20.,3.));
+        float r1=.0, r2=.0; if(abs(e)<.07){ r1=.012+.05*fb(vec2(az*3.+4.,1.)); r2=-.012+.045*fb(vec2(az*5.+20.,3.)); }
         if(e>r1){ c=mix(vec3(.50,.70,.88),vec3(.07,.25,.62),pow(clamp(e*1.5,0.,1.),.6));
           vec2 q=v.xz/(e+.16); float k=fb(q*1.1+vec2(t*.006,0.)); float a=smoothstep(.5,.78,k)*smoothstep(.02,.2,e);
           c=mix(c,mix(vec3(.72,.77,.84),vec3(1.05),smoothstep(.45,.75,fb(q*1.1+vec2(t*.006,0.)+sun.xz*.16)*-1.+1.25)),a*.92);
@@ -35,7 +35,8 @@ function sky() {
       }`,
   });
   const s = new T.Mesh(new T.SphereGeometry(100, 40, 24), m);
-  s.renderOrder = -10; s.frustumCulled = false;
+  s.renderOrder = 10; // 最後に、見えている部分だけ描く
+  s.frustumCulled = false;
   return s;
 }
 
@@ -47,7 +48,7 @@ function cheeseGeo() { // 角の丸い円盤に、切り欠きと気泡の穴
   const wheel = (p) => { const d = Math.hypot(p[0], p[2]), a = d - 0.69, b = Math.abs(p[1]) - 0.245; return Math.min(Math.max(a, b), 0) + Math.hypot(Math.max(a, 0), Math.max(b, 0)) - 0.06 + (noise(p[0] * 9 + 20, p[1] * 9 + 20, p[2] * 9 + 20) - 0.5) * 0.02; };
   const wedge = (p) => Math.abs(p[0]) * Math.cos(0.44) - p[2] * Math.sin(0.44); // 負なら切り欠きの中
   const f = (p) => { let d = wheel(p); d = -smin(-d, wedge(p), 0.025); for (const h of holes) d = Math.max(d, h[3] - Math.hypot(p[0] - h[0], p[1] - h[1], p[2] - h[2])); return d; };
-  return mesh(f, [-0.8, -0.35, -0.8], [0.8, 0.35, 0.8], 0.023, (p) => {
+  return mesh(f, [-0.8, -0.35, -0.8], [0.8, 0.35, 0.8], 0.031, (p) => {
     const inn = smooth(-0.004, -0.03, wheel(p)), n = noise(p[0] * 5 + 9, p[1] * 5 + 9, p[2] * 5 + 9);
     return [mix(mix(0.82, 0.96, n), 1.0, inn), mix(mix(0.38, 0.52, n), 0.76, inn), mix(mix(0.045, 0.09, n), 0.3, inn)];
   });
@@ -56,7 +57,7 @@ function rockGeo(seed) { // 面取りした石
   const r = rng(seed), pl = [];
   for (let i = 0; i < 13; i++) { const a = r() * 6.28, y = r() * 1.7 - 0.6, k = Math.sqrt(Math.max(0, 1 - Math.min(1, y * y))); const l = Math.hypot(k, y); pl.push([Math.cos(a) * k / l, y / l, Math.sin(a) * k / l, 0.7 + r() * 0.3]); }
   const o = r() * 50 + 10;
-  return mesh((p) => { let d = Math.hypot(p[0], p[1] * 1.15, p[2]) - 1.12; for (const q of pl) d = -smin(-d, -(p[0] * q[0] + p[1] * q[1] + p[2] * q[2] - q[3]), 0.09); return d + (noise(p[0] * 2.6 + o, p[1] * 2.6 + o, p[2] * 2.6 + o) - 0.5) * 0.2 + (noise(p[0] * 8 + o, p[1] * 8 + o, p[2] * 8 + o) - 0.5) * 0.06; }, [-1.35, -0.6, -1.35], [1.35, 1.3, 1.35], 0.085);
+  return mesh((p) => { let d = Math.hypot(p[0], p[1] * 1.15, p[2]) - 1.12; for (const q of pl) d = -smin(-d, -(p[0] * q[0] + p[1] * q[1] + p[2] * q[2] - q[3]), 0.09); return d + (noise(p[0] * 2.6 + o, p[1] * 2.6 + o, p[2] * 2.6 + o) - 0.5) * 0.2 + (noise(p[0] * 8 + o, p[1] * 8 + o, p[2] * 8 + o) - 0.5) * 0.06; }, [-1.35, -0.6, -1.35], [1.35, 1.3, 1.35], 0.12);
 }
 // 葉の板を球状に並べる。法線は中心から外向きにして柔らかく見せる
 function leafGeo(n, blobs, size, seed) {
@@ -97,7 +98,7 @@ function logGeo(hw) {
 }
 
 // 品質段階: [画素密度, 草の見える区画数, 影の解像度]
-const Q = [[2, 3, 2048], [1.6, 2, 1536], [1.25, 1, 1024]];
+const Q = [[2, 3, 1536], [1.6, 3, 1536], [1.3, 2, 1024]];
 export class View {
   constructor(canvas) {
     const R = this.r = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -151,7 +152,7 @@ export class View {
     const w = new T.Mesh(cheeseGeo(), this.M.cheese); w.rotation.z = Math.PI / 2; w.castShadow = w.receiveShadow = true;
     this.roll.add(w); this.cheese.add(this.roll); S.add(this.cheese);
     const L = (shirt, stripe, pants, skin, hair) => ({ shirt, stripe, pants, skin, hair });
-    this.people = [L(0xc4261d, 0xf1ece0, 0x24304f, 0xe0a37e, 0x2a1a11), L(0x2f62b5, null, 0x3d3d42, 0xc98a63, 0x18120e), L(0xe0a21a, null, 0x26262b, 0xe8b595, 0x5b3620), L(0x3f8a55, null, 0x4a3d30, 0x8a5637, 0x120d0a), L(0xe8e4da, null, 0x2c4468, 0xdda07a, 0x8a5a2a), L(0x6d4595, null, 0x2b2b30, 0xd4966f, 0x24170f)].map((l) => new Runner(X, l));
+    this.people = [L(0xc4261d, 0xf1ece0, 0x24304f, 0xe0a37e, 0x2a1a11), L(0x2f62b5, null, 0x3d3d42, 0xc98a63, 0x18120e), L(0xe0a21a, null, 0x26262b, 0xe8b595, 0x5b3620), L(0x3f8a55, null, 0x4a3d30, 0x8a5637, 0x120d0a), L(0xe8e4da, null, 0x2c4468, 0xdda07a, 0x8a5a2a), L(0x6d4595, null, 0x2b2b30, 0xd4966f, 0x24170f)].map((l, i) => new Runner(X, l, i ? 1 : 0));
     for (const p of this.people) S.add(p.root);
     // 追っ手用: チーズの目印
     this.mark = new T.Mesh(new T.CylinderGeometry(0.26, 0, 0.5, 4), std({ color: 0xff4a26, emissive: 0xb02a10, roughness: 0.4 })); S.add(this.mark);
@@ -166,14 +167,26 @@ export class View {
     s.mapSize.set(Q[i][2], Q[i][2]); if (s.map) { s.map.dispose(); s.map = null; }
     this.r.setPixelRatio(Math.min(devicePixelRatio || 1, Q[i][0])); this.resize();
   }
-  // 重い端末では画質を下げる。下げても速くならなければ(省電力の30fps制限など)元に戻す
+  // コマ落ちが続く端末では画質を下げる。省電力の30fps制限のように、下げても変わらないときは戻す
   adapt(ms) {
-    if (this.locked || ms > 1000) return;
-    this.ema += (ms - this.ema) * 0.03; this.warm += ms;
-    if (this.warm < 3500) return;
-    if (this.before && this.ema < 36 && this.ema > this.before * 0.88) { this.quality(this.level - 1); this.locked = true; return; }
-    this.before = 0;
-    if (this.ema > 23 && this.level < 2) { this.before = this.ema; this.quality(this.level + 1); this.warm = 0; }
+    if (this.locked || ms > 400) return;
+    this.warm += ms; if (this.warm < 1500) return; // 開始直後は数えない
+    this.sum += ms; this.n++;
+    if (this.sum < 3000) return;
+    const avg = this.sum / this.n; this.ema = avg; this.calm();
+    if (this.before) {
+      const same = avg > this.before * 0.93, cap = avg > 31 && avg < 36;
+      if (same && cap) { this.quality(this.level - 1); this.locked = true; return; }
+      this.before = 0;
+    }
+    if (avg > 18.2 && this.level < 2) { this.before = avg; this.quality(this.level + 1); }
+  }
+  calm() { this.warm = 0; this.sum = 0; this.n = 0; }
+  // 障害物などの描画準備を先に済ませ、初登場のときに止まらないようにする
+  prepare() {
+    this.ready = true; const g = new T.Group();
+    for (const [type, hw, hd] of [['rock', 1.1, 1.1], ['hay', 1, 1], ['log', 2.2, 0.45], ['bush', 1.4, 1.4], ['ramp', 2, 1.4]]) g.add(this.obstacle({ id: 1, type, s: 10, x: this.c.center(10), hw, hd, rot: 1 }));
+    this.scene.add(g); this.r.compile(this.scene, this.cam); this.scene.remove(g);
   }
   resize() {
     const w = innerWidth, h = innerHeight;
@@ -189,7 +202,8 @@ export class View {
   normal(s, x, out, e = 0.4) { return out.set(this.y(s, x - e) - this.y(s, x + e), 2 * e, -(this.y(s - e, x) - this.y(s + e, x))).normalize(); }
   setCourse(c) {
     for (const k of [...this.chunks.keys()]) this.drop(k);
-    this.c = c; this.snap = true;
+    this.c = c; this.snap = true; this.job = null; this.calm();
+    if (!this.ready) this.prepare();
     for (const p of [...this.clods, ...this.dust]) { p.visible = false; p.userData.t = 1; }
   }
   drop(k) {
@@ -201,7 +215,9 @@ export class View {
     if (!list.length) return null;
     const m = new T.InstancedMesh(geo, mat, list.length); list.forEach((x, i) => m.setMatrixAt(i, x)); m.castShadow = cast; m.receiveShadow = true; g.add(m); return m;
   }
-  build(k) {
+  // 1区画分を少しずつ作る(yield の所で次のコマへ持ち越せる)
+  build(k) { const it = this.make(k); while (!it.next().done); }
+  *make(k) {
     const c = this.c, g = new T.Group(), s0 = k * CH, r = rng(c.seed ^ Math.imul(k + 99, 0x45d9f3b)), M = this.M, G = this.G;
     { // 地面
       const NS = 20, us = [-120, -80, -55, -40, -30, -23, -18, -14, -11.5]; for (let u = -10; u <= 10; u += 1) us.push(u); us.push(11.5, 14, 18, 23, 30, 40, 55, 80, 120);
@@ -211,11 +227,13 @@ export class View {
         const m = noise(x * 0.12 + 300, s * 0.12 + 300), q = noise(x * 0.7 + 300, s * 0.7 + 300), out = smooth(-0.5, 1.5, Math.abs(us[j]) - c.half(s)), worn = smooth(0.5, 0.95, noise(x * 0.3 + 40, s * 0.09 + 40)) * (1 - out);
         const l = 0.92 + m * 0.62 + q * 0.26; C.push(l * mix(1, 0.86, out) + worn * 0.5, l * mix(0.93, 0.84, out) + worn * 0.16, l * 0.95 + worn * 0.14);
       }
+      yield;
       for (let i = 0; i < NS; i++) for (let j = 0; j < n - 1; j++) { const a = i * n + j; I.push(a, a + 1, a + n + 1, a, a + n + 1, a + n); }
       const geo = new T.BufferGeometry();
       geo.setAttribute('position', new T.Float32BufferAttribute(P, 3)); geo.setAttribute('normal', new T.Float32BufferAttribute(N, 3)); geo.setAttribute('uv', new T.Float32BufferAttribute(U, 2)); geo.setAttribute('color', new T.Float32BufferAttribute(C, 3)); geo.setIndex(I);
       const m = new T.Mesh(geo, M.ground); m.receiveShadow = true; g.add(m);
     }
+    yield;
     { // 柵
       const L = [], n = 8, at = (i, sd, h) => { const s = s0 + (i / n) * CH, q = (v) => (noise(i + k * n + 900, sd * 7 + 50, v) - 0.5); const x = c.center(s) + sd * (c.half(s) + 0.55) + q(1.5) * 0.25; return new T.Vector3(x, this.y(s, x) + h + q(2.5) * 0.14, -s); };
       const beam = (a, b, w, d) => { D.position.copy(a).add(b).multiplyScalar(0.5); D.quaternion.setFromUnitVectors(UP, V1.copy(b).sub(a).normalize()); D.scale.set(w, a.distanceTo(b) + 0.12, d); D.updateMatrix(); L.push(D.matrix.clone()); };
@@ -226,6 +244,7 @@ export class View {
       }
       this.inst(g, G.box, M.fence, L);
     }
+    yield;
     { // 木と外の茂み
       const t = [[], []], tr = [], b = [];
       for (let i = 0; i < 9; i++) {
@@ -235,9 +254,11 @@ export class View {
       }
       t.forEach((l, i) => this.inst(g, G.trees[i], M.leaf, l)); this.inst(g, G.trunk, M.bark, tr); this.inst(g, G.bush, M.leaf, b);
     }
+    yield;
     { // 草の束と小花
       const n = 2800, m = new T.InstancedMesh(G.tuft, M.blade, n), fl = [], col = new T.Color(); m.name = 'grass'; m.receiveShadow = true;
       for (let i = 0; i < n; i++) {
+        if (i % 150 === 149) yield;
         const s = s0 + r() * CH, w = c.half(s), out = i % 3 === 0, u = out ? (r() < 0.5 ? -1 : 1) * (w + 0.1 + r() * 5) : (r() * 2 - 1) * (w + 0.4), x = c.center(s) + u, q = noise(x * 0.7 + 300, s * 0.7 + 300), z = (out ? 1.25 + r() * 1.1 : 0.6 + r() * 0.65) * (0.7 + q * 0.6);
         D.position.set(x, this.y(s, x) - 0.012, -s); D.rotation.set(0, r() * 6.28, 0); D.scale.set(z * 1.1, z, z * 1.1); D.updateMatrix(); m.setMatrixAt(i, D.matrix);
         const dry = r() < 0.06; col.setHSL(dry ? 0.145 : 0.215 + r() * 0.045, dry ? 0.36 : 0.46, (dry ? 0.32 : 0.165) + r() * 0.07); m.setColorAt(i, col);
@@ -245,7 +266,7 @@ export class View {
       }
       g.add(m); this.inst(g, G.petal, M.petal, fl, false);
     }
-    for (const o of c.near(s0 - 3, s0 + CH + 3)) if (o.s >= s0 && o.s < s0 + CH) g.add(this.obstacle(o));
+    for (const o of c.near(s0 - 3, s0 + CH + 3)) if (o.s >= s0 && o.s < s0 + CH) { yield; g.add(this.obstacle(o)); }
     this.scene.add(g); this.chunks.set(k, g);
   }
   obstacle(o) {
@@ -281,9 +302,14 @@ export class View {
     this.windT.value = this.sky.material.uniforms.t.value = now;
     const k0 = Math.floor((me.s - 14) / CH), k1 = Math.floor((me.s + 132) / CH);
     for (const k of [...this.chunks.keys()]) if (k < k0 || k > k1) this.drop(k);
-    for (let k = k0; k <= k1; k++) if (!this.chunks.has(k)) { this.build(k); if (!this.snap) break; }
+    if (this.snap) { this.job = null; for (let k = k0; k <= k1; k++) if (!this.chunks.has(k)) this.build(k); } else {
+      if (this.job && (this.job.k < k0 || this.job.k > k1)) this.job = null;
+      if (!this.job) for (let k = k0; k <= k1; k++) if (!this.chunks.has(k)) { this.job = { k, it: this.make(k) }; break; }
+      const t0 = performance.now(), need = this.job && this.job.k * CH < me.s + 60; // 近くが足りないときだけ急ぐ
+      while (this.job && (need || performance.now() - t0 < 1.5)) if (this.job.it.next().done) this.job = null;
+    }
     const km = Math.floor(me.s / CH);
-    for (const [k, g] of this.chunks) g.getObjectByName('grass').visible = k <= km + Q[this.level][1] - 1;
+    for (const [k, g] of this.chunks) { const m = g.grass || (g.grass = g.getObjectByName('grass')); m.visible = k <= km + Q[this.level][1] - 1; m.count = k <= km ? 2800 : k === km + 1 ? 2000 : 900; } // 遠くは間引く
 
     // チーズ
     this.cheese.position.set(z.x, this.y(z.s, z.x) + z.h + 0.73, -z.s);

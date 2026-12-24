@@ -158,6 +158,7 @@ export function stepChaser(c, e, inp, dt = DT) {
     for (const o of c.near(e.s - 2, e.s + 2)) {
       if (o.type === 'ramp') { if (e.h <= 0 && Math.abs(e.x - o.x) < o.hw && Math.abs(e.s - o.s) < o.hd) { e.vy = 4; e.h = 0.05; } continue; }
       if (o.id === e.ghost || !hit(o, e, p.r)) continue;
+      if (e.cpu && e.lead > 24) { if (e.h <= 0) { e.vy = 7; e.h = 0.05; } continue; } // 大きく離されたCPUは飛び越える
       if (o.type === 'bush') { e.bush = true; continue; }
       e.st = 'trip'; e.t = RULES.tripTime; e.vs = 2; e.vx = 0; e.ghost = o.id; e.ghostT = RULES.tripTime + 1.2; e.ev = 'trip';
       break;
@@ -214,7 +215,7 @@ export function cpuThink(c, e, z, dt = DT) {
   if (a.offT <= 0) { a.offT = 1 + a.r() * 1.5; a.off = (a.r() * 2 - 1) * 2.6; }
   const gap = z.s - e.s;
   const off = gap < 5 ? a.off * 0.35 : a.off;
-  const inp = { x: steer(c, e, z.x - c.center(z.s) + off, 13, CHASER.r), y: gap < -1 ? -1 : 1, pounce: false };
+  const inp = { x: steer(c, e, (gap > 25 ? 0 : z.x - c.center(z.s)) + off, Math.max(13, e.vs * 0.95), CHASER.r), y: gap < -1 ? -1 : 1, pounce: false };
   if (e.st === 'run' && gap > 0.2 && gap < 3.2 && Math.abs(z.x - e.x) < 1.5) {
     a.aim += dt;
     if (a.aim > 0.28) { inp.pounce = true; a.aim = 0; }

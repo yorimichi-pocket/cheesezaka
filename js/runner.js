@@ -1,6 +1,6 @@
 // 追っ手: 滑らかな人体を作り、骨で動かす
-import * as T from '../vendor/three.min.js?v=b907be05';
-import { mesh, smin, cone, ell, wrapMat, noise, mix, smooth, clamp } from './sculpt.js?v=b907be05';
+import * as T from '../vendor/three.min.js?v=6d88a3f1';
+import { mesh, smin, cone, ell, wrapMat, noise, mix, smooth, clamp } from './sculpt.js?v=6d88a3f1';
 
 // 基本姿勢の関節位置(正面は -z)
 const J = { hips: [0, 0.95, 0], chest: [0, 1.2, 0], head: [0, 1.52, 0] };
@@ -26,8 +26,10 @@ function weigh(g, names, k = 5) {
 }
 const mir = (p) => [-Math.abs(p[0]), p[1], p[2]]; // 左右対称
 
-let GEO = null;
-function build() {
+// 細かさ2段階: 0=主役, 1=CPU
+const GEOS = [];
+function build(lv) {
+  const f = lv ? 1.5 : 1;
   const shirt = (p) => {
     const q = mir(p);
     let d = ell(p, [0, 1.3, 0.005], [0.185, 0.23, 0.128]);
@@ -71,13 +73,13 @@ function build() {
     return Math.max(d, 0.004 - p[1], p[1] - 0.14);
   };
   const T0 = ['hips', 'chest', 'head'], A = ['armL', 'foreL', 'handL', 'armR', 'foreR', 'handR'], L = ['legL', 'shinL', 'footL', 'legR', 'shinR', 'footR'];
-  const sk = mesh(skin, [-0.69, 0.88, -0.15], [0.69, 1.8, 0.13], 0.0135);
-  GEO = {
-    shirt: weigh(mesh(shirt, [-0.4, 0.88, -0.17], [0.4, 1.56, 0.17], 0.02), ['hips', 'chest', 'armL', 'armR']),
-    pants: weigh(mesh(pants, [-0.22, 0.08, -0.16], [0.22, 1.12, 0.17], 0.02), ['hips', 'legL', 'shinL', 'legR', 'shinR'], 6),
+  const sk = mesh(skin, [-0.69, 0.88, -0.15], [0.69, 1.8, 0.13], 0.0165 * (lv ? 1.3 : 1));
+  return {
+    shirt: weigh(mesh(shirt, [-0.4, 0.88, -0.17], [0.4, 1.56, 0.17], 0.027 * f), ['hips', 'chest', 'armL', 'armR']),
+    pants: weigh(mesh(pants, [-0.22, 0.08, -0.16], [0.22, 1.12, 0.17], 0.026 * f), ['hips', 'legL', 'shinL', 'legR', 'shinR'], 6),
     skin: weigh(sk, ['head', 'chest', ...A]),
-    hair: weigh(mesh(hair, [-0.13, 1.54, -0.13], [0.13, 1.83, 0.15], 0.0125), ['head']),
-    shoe: weigh(mesh(shoe, [-0.2, -0.02, -0.23], [0.2, 0.17, 0.12], 0.014, (p) => (p[1] < 0.034 ? [0.95, 0.95, 0.92] : p[1] < 0.115 ? [0.86, 0.86, 0.88] : [0.25, 0.25, 0.28])), ['footL', 'footR']),
+    hair: weigh(mesh(hair, [-0.13, 1.54, -0.13], [0.13, 1.83, 0.15], 0.017 * f), ['head']),
+    shoe: weigh(mesh(shoe, [-0.2, -0.02, -0.23], [0.2, 0.17, 0.12], 0.02 * f, (p) => (p[1] < 0.034 ? [0.95, 0.95, 0.92] : p[1] < 0.115 ? [0.86, 0.86, 0.88] : [0.25, 0.25, 0.28])), ['footL', 'footR']),
   };
 }
 
@@ -117,8 +119,8 @@ function gait(run, k, slope, sty) {
 
 let nth = 0;
 export class Runner {
-  constructor(tex, look) {
-    if (!GEO) build();
+  constructor(tex, look, lv = 0) {
+    const GEO = GEOS[lv] ||= build(lv);
     const bones = {}; this.b = bones;
     for (const n of NAMES) { const b = bones[n] = new T.Bone(), p = PARENT[n], o = p ? J[p] : [0, 0, 0]; b.position.set(J[n][0] - o[0], J[n][1] - o[1], J[n][2] - o[2]); if (p) bones[p].add(b); }
     this.root = new T.Group(); this.root.add(bones.hips); this.root.updateMatrixWorld(true);

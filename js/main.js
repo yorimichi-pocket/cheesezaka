@@ -1,7 +1,7 @@
-import * as S from './sim.js?v=b907be05';
-import { View } from './render.js?v=b907be05';
-import { Net, Remote, pack, newCode } from './net.js?v=b907be05';
-import { sfx, unlock, setMute, muted } from './sound.js?v=b907be05';
+import * as S from './sim.js?v=6d88a3f1';
+import { View } from './render.js?v=6d88a3f1';
+import { Net, Remote, pack, newCode } from './net.js?v=6d88a3f1';
+import { sfx, unlock, setMute, muted } from './sound.js?v=6d88a3f1';
 
 const $ = (id) => document.getElementById(id);
 const show = (id) => { for (const e of document.querySelectorAll('.screen')) e.hidden = e.id !== id; document.body.classList.toggle('playing', !id); };
@@ -238,13 +238,14 @@ let toastT = 0;
 function toast(t) { $('toast').textContent = t; toastT = 1.6; }
 const chips = [...Array(6)].map((_, i) => { const d = document.createElement('div'); d.className = i ? 'chip' : 'chip foe'; d.hidden = true; $('chips').append(d); return d; });
 function hideHud() { chips.forEach((c) => { c.hidden = true; }); $('banner').hidden = true; $('intro').hidden = true; $('menu').hidden = true; $('pause').hidden = true; $('joy').hidden = true; stick.id = null; stick.x = stick.y = 0; }
+const put = (el, t) => { if (el.last !== t) { el.last = t; el.textContent = t; } }; // 変わったときだけ書き換える
 function hud(dt) {
   const z = G.cheese, h = G.chaser, all = [h, ...G.cpus];
-  $('dist').textContent = Math.max(0, Math.floor(z.s));
-  $('time').textContent = Math.max(0, Math.ceil(G.left)); $('time').classList.toggle('hot', G.left <= 10);
-  $('gap').textContent = Math.round(Math.abs(z.s - h.s));
+  put($('dist'), Math.max(0, Math.floor(z.s)));
+  put($('time'), Math.max(0, Math.ceil(G.left))); $('time').classList.toggle('hot', G.left <= 10);
+  put($('gap'), Math.round(Math.abs(z.s - h.s)));
   $('pause').hidden = G.phase !== 'run';
-  toastT -= dt; if (toastT <= 0) $('toast').textContent = '';
+  toastT -= dt; if (toastT <= 0 && $('toast').textContent) $('toast').textContent = '';
   // チーズ側: カメラに映らない後ろの追っ手を下端に出す
   chips.forEach((el, i) => {
     const e = all[i], d = e ? z.s - e.s : 0, on = G.phase === 'run' && e && (G.ch ? d > 1.5 && d < 30 : i === 0 && d < -2);
@@ -273,6 +274,15 @@ function chase(inp) { // 自分が追っ手のとき
   if (d && !G.dash && h.st === 'run') { G.dash = true; toast('追い上げダッシュ！'); sfx('jump'); }
   if (h.lead < S.RULES.dashFrom) G.dash = false;
   S.stepChaser(c, h, inp); feel(h);
+}
+// 計算は1/60秒刻み、描画は画面の更新に合わせる。間の位置を補って動きをなめらかにする
+const keep = (e) => { e.ps = e.s; e.px = e.x; e.ph = e.h; };
+function tween(e, a) {
+  const v = e.view || (e.view = {});
+  const on = e.ps !== undefined && Math.abs(e.s - e.ps) < 3;
+  v.s = on ? e.ps + (e.s - e.ps) * a : e.s; v.x = on ? e.px + (e.x - e.px) * a : e.x; v.h = on ? e.ph + (e.h - e.ph) * a : e.h;
+  v.vs = e.vs; v.vx = e.vx; v.st = e.st;
+  return v;
 }
 function step(inp) {
   const { c, cheese: z, chaser: h } = G;
@@ -309,16 +319,17 @@ function demo(dt, now) {
   }
   const { c, z, p } = dm;
   for (dm.acc += dt; dm.acc >= S.DT; dm.acc -= S.DT) {
+    keep(z); p.forEach(keep);
     S.stepCheese(c, z, { x: S.steer(c, z, 0, 20, 0.8), y: -0.45 });
     p.forEach((e, i) => { S.stepChaser(c, e, { x: S.steer(c, e, z.x - c.center(z.s) + [-2.4, 2.2, -3.8][i], 14, 0.6), y: z.s + [0.5, 2, -1.5][i] > e.s ? 0.6 : -0.9, pounce: false }); if (z.s - e.s > 14) S.placeBehind(c, e, z); });
   }
-  view.draw({ me: 'cheese', cheese: z, chaser: p[0], cpus: p.slice(1) }, dt, now / 1000);
+  view.draw({ me: 'cheese', cheese: tween(z, dm.acc / S.DT), chaser: tween(p[0], dm.acc / S.DT), cpus: p.slice(1).map((e) => tween(e, dm.acc / S.DT)) }, dt, now / 1000);
 }
 
 let prev = performance.now();
-function frame() {
+function frame(ts) {
   requestAnimationFrame(frame);
-  const now = performance.now(), dt = Math.min(0.25, (now - prev) / 1000);
+  const now = ts || performance.now(), dt = Math.max(0, Math.min(0.25, (now - prev) / 1000));
   view.adapt(now - prev); prev = now; bushT -= dt;
   if (!G) { if (!$('title').hidden) demo(dt, now); return; }
   if (G.phase === 'wait') {
@@ -338,7 +349,7 @@ function frame() {
     if (G.ch || solo) G.left = (G.endAt - now) / 1000; else G.left -= dt;
     G.acc += dt;
     const inp = input();
-    while (G.acc >= S.DT && G.phase === 'run') { G.acc -= S.DT; step(inp); inp.pounce = false; }
+    while (G.acc >= S.DT && G.phase === 'run') { G.acc -= S.DT; keep(G.cheese); keep(G.chaser); G.cpus.forEach(keep); step(inp); inp.pounce = false; }
     if (G.phase === 'run' && (G.ch || solo) && G.left <= 0) endAsCheese('time');
   }
   if (G.rem && G.phase !== 'over' && G.phase !== 'pause') {
@@ -348,12 +359,13 @@ function frame() {
   sendState(now);
   hud(dt);
   const still = G.phase === 'over' || G.phase === 'claim';
-  view.draw({ me: G.ch ? 'cheese' : 'chaser', cheese: G.cheese, chaser: G.chaser, cpus: G.cpus, still: G.phase === 'over' }, G.phase === 'pause' ? 0 : still ? dt * 0.1 : dt, now / 1000);
+  const a = still ? 1 : G.acc / S.DT, far = G.rem ? 1 : a; // 通信相手の位置は毎コマ計算済み
+  view.draw({ me: G.ch ? 'cheese' : 'chaser', cheese: tween(G.cheese, G.ch ? a : far), chaser: tween(G.chaser, G.ch ? far : a), cpus: G.cpus.map((e) => tween(e, G.ch ? a : far)), still: G.phase === 'over' }, G.phase === 'pause' ? 0 : still ? dt * 0.1 : dt, now / 1000);
 }
 top0();
 document.body.classList.add('ready');
 requestAnimationFrame(frame);
-document.addEventListener('visibilitychange', () => { prev = performance.now(); });
+document.addEventListener('visibilitychange', () => { view.calm(); prev = performance.now(); });
 // 画面が消えないようにする(対応端末のみ)
 document.addEventListener('pointerdown', () => { if (!document.hidden) navigator.wakeLock?.request('screen').catch(() => {}); });
 if (window.CHEESE_TEST) window.CHEESE_TEST.get = () => ({ G, net, S, view });
