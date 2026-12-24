@@ -61,3 +61,9 @@ body:not(.ready) .btns{opacity:.45;pointer-events:none}
 #solos{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 #solos small{grid-column:1/-1;font-weight:800;font-size:14px;color:#fff;text-shadow:0 1px 3px #000b,0 0 10px #0008}
 #solos button{padding:0 6px;font-size:16px}
+#pause{position:fixed;top:calc(64px + env(safe-area-inset-top));right:max(6px,calc(50% - 276px));width:44px;min-height:44px;height:44px;padding:0;border:0;background:none;opacity:.45}
+#pause::before{content:"";position:absolute;left:8px;top:8px;width:28px;height:28px;border-radius:8px;background:#0006}
+#pause::after{content:"";position:absolute;left:17px;top:16px;width:10px;height:12px;border:solid #fff;border-width:0 3px}
+#menu{position:fixed;inset:0;z-index:200;display:grid;place-items:center;padding:24px;background:#0006}
+#menu>div{width:100%;max-width:300px;display:grid;gap:12px;text-align:center;background:var(--paper);border-radius:20px;padding:22px 20px}
+#menuNote{font-size:14px;line-height:1.6;color:var(--soft)}

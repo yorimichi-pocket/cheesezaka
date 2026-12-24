@@ -8,6 +8,8 @@
 - `js/sound.js` 効果音の合成 / `js/main.js` 進行と画面
 - `vendor/` Three.js 0.188(使う部分だけを圧縮)と PeerJS 1.5.5。どちらも MIT ライセンス
 
+公開: `sh stamp.sh` で版番号を付けてから `main` と `gh-pages` に送る
+
 手元で動かす: `python3 -m http.server 8000`
 
 捕獲は追っ手の端末で判定し、記録・残り時間・CPU はチーズの端末で計算します。

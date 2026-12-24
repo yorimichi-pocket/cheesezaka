@@ -1,7 +1,7 @@
-import * as S from './sim.js';
-import { View } from './render.js';
-import { Net, Remote, pack, newCode } from './net.js';
-import { sfx, unlock, setMute, muted } from './sound.js';
+import * as S from './sim.js?v=7e4159da';
+import { View } from './render.js?v=7e4159da';
+import { Net, Remote, pack, newCode } from './net.js?v=7e4159da';
+import { sfx, unlock, setMute, muted } from './sound.js?v=7e4159da';
 
 const $ = (id) => document.getElementById(id);
 const show = (id) => { for (const e of document.querySelectorAll('.screen')) e.hidden = e.id !== id; document.body.classList.toggle('playing', !id); };
@@ -98,7 +98,7 @@ function finish(dist, why) { // どちらの端末でも、確定した記録で
   sfx(why === 'time' ? 'win' : 'catch'); view.shake = 1;
   view.puff(G.cheese.s, G.cheese.x, 0.6, 14);
   const g = G;
-  $('count').textContent = ''; $('intro').hidden = true;
+  $('count').textContent = ''; $('intro').hidden = true; $('menu').hidden = true; $('toast').textContent = '';
   $('big').textContent = why === 'time' ? (G.ch ? '逃げきった！' : '逃げられた！') : !G.ch ? (why === 'cpu' ? 'CPUが捕まえた！' : '捕まえた！') : why === 'cpu' ? 'CPUに捕まった！' : '捕まった！';
   $('bigsub').textContent = `${m1(dist)} m`;
   $('banner').hidden = false;
@@ -140,6 +140,26 @@ $('again').onclick = () => {
   checkAgain();
 };
 
+// ---------- 中断 ----------
+// 対戦中は2人とも止まり、どちらからでも再開できる
+function pause(mine = true) {
+  if (!G || G.phase !== 'run') return;
+  G.phase = 'pause'; G.resumeAt = 0;
+  stick.id = null; stick.x = stick.y = 0; $('joy').hidden = true; keys.clear(); pounce = false;
+  $('menuNote').textContent = solo ? '' : mine ? '相手の画面も止まっています' : '相手が中断しました';
+  $('menu').hidden = false;
+  if (mine && !solo) net.send({ k: 'pause', m: G.m, r: G.round });
+}
+function resume(mine = true) {
+  if (!G || G.phase !== 'pause' || G.resumeAt) return;
+  $('menu').hidden = true; G.resumeAt = performance.now() + 2000; G.beep = 3;
+  if (mine && !solo) net.send({ k: 'resume', m: G.m, r: G.round });
+}
+$('pause').onclick = () => pause();
+$('resume').onclick = () => { unlock(); resume(); };
+addEventListener('keydown', (e) => { if (e.code === 'Escape' && G && !e.repeat) (G.phase === 'pause' ? resume : pause)(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && solo) pause(); });
+
 // ---------- 通信 ----------
 function onData(d) {
   const same = G && d.m === G.m && d.r === G.round;
@@ -148,7 +168,9 @@ function onData(d) {
     case 'ready': if (host) { early = d; tryGo(); } break;
     case 'go': if (same) G.goAt = d.at - net.offset; break;
     case 'again': again[1] = true; if (!$('result').hidden && !again[0]) $('againNote').textContent = '相手はもう1回を希望しています'; checkAgain(); break;
-    case 'catch': if (same && G.ch && G.phase === 'run') endAsCheese('human'); break;
+    case 'pause': if (same) pause(false); break;
+    case 'resume': if (same) resume(false); break;
+    case 'catch': if (same && G.ch && (G.phase === 'run' || G.phase === 'pause')) endAsCheese('human'); break;
     case 'end': if (same && !G.ch) { G.cheese.s = d.d; finish(d.d, d.why); } break;
     case 's':
       if (!same || G.phase === 'over') break;
@@ -199,7 +221,7 @@ const home = () => {
   history.replaceState(null, '', location.pathname + location.search);
   $('netmsg').textContent = ''; top0();
 };
-for (const b of document.querySelectorAll('.home')) b.onclick = home;
+for (const b of [...document.querySelectorAll('.home'), $('quit')]) b.onclick = home;
 $('mute').onclick = () => { setMute(!muted()); label(); };
 const label = () => { $('mute').textContent = muted() ? '音 オフ' : '音 オン'; };
 label();
@@ -215,12 +237,13 @@ addEventListener('pagehide', (e) => { if (!e.persisted) net?.send({ k: 'bye' });
 let toastT = 0;
 function toast(t) { $('toast').textContent = t; toastT = 1.6; }
 const chips = [...Array(6)].map((_, i) => { const d = document.createElement('div'); d.className = i ? 'chip' : 'chip foe'; d.hidden = true; $('chips').append(d); return d; });
-function hideHud() { chips.forEach((c) => { c.hidden = true; }); $('banner').hidden = true; $('intro').hidden = true; $('joy').hidden = true; stick.id = null; stick.x = stick.y = 0; }
+function hideHud() { chips.forEach((c) => { c.hidden = true; }); $('banner').hidden = true; $('intro').hidden = true; $('menu').hidden = true; $('pause').hidden = true; $('joy').hidden = true; stick.id = null; stick.x = stick.y = 0; }
 function hud(dt) {
   const z = G.cheese, h = G.chaser, all = [h, ...G.cpus];
   $('dist').textContent = Math.max(0, Math.floor(z.s));
   $('time').textContent = Math.max(0, Math.ceil(G.left)); $('time').classList.toggle('hot', G.left <= 10);
   $('gap').textContent = Math.round(Math.abs(z.s - h.s));
+  $('pause').hidden = G.phase !== 'run';
   toastT -= dt; if (toastT <= 0) $('toast').textContent = '';
   // チーズ側: カメラに映らない後ろの追っ手を下端に出す
   chips.forEach((el, i) => {
@@ -266,7 +289,7 @@ function step(inp) {
   }
 }
 function sendState(now) {
-  if (solo || !G || G.phase === 'wait' || G.phase === 'over' || now - lastSend < 48) return;
+  if (solo || !G || G.phase === 'wait' || G.phase === 'pause' || G.phase === 'over' || now - lastSend < 48) return;
   lastSend = now;
   const me = G.ch ? G.cheese : G.chaser, d = { k: 's', m: G.m, r: G.round, t: now, e: pack(me), st: me.st || 'run' };
   if (G.ch) { d.left = G.left; d.c = G.cpus.map((e) => [...pack(e), e.st]); }
@@ -303,6 +326,11 @@ function frame() {
       if (now >= G.goAt) { G.phase = 'run'; G.endAt = G.goAt + S.RULES.time * 1000; $('intro').hidden = true; toast(G.ch ? 'にげろ！' : 'つかまえろ！'); sfx('go'); }
     }
   }
+  if (G.phase === 'pause' && G.resumeAt) {
+    const n = Math.ceil((G.resumeAt - now) / 1000);
+    if (n > 0 && n < G.beep) { G.beep = n; toast(`${n}`); sfx('beep'); }
+    if (n <= 0) { G.phase = 'run'; G.acc = 0; pounce = false; G.endAt = now + G.left * 1000; toast('再開！'); sfx('go'); }
+  }
   if (G.phase === 'run') {
     if (G.ch || solo) G.left = (G.endAt - now) / 1000; else G.left -= dt;
     G.acc += dt;
@@ -310,14 +338,14 @@ function frame() {
     while (G.acc >= S.DT && G.phase === 'run') { G.acc -= S.DT; step(inp); inp.pounce = false; }
     if (G.phase === 'run' && (G.ch || solo) && G.left <= 0) endAsCheese('time');
   }
-  if (G.rem && G.phase !== 'over') {
+  if (G.rem && G.phase !== 'over' && G.phase !== 'pause') {
     Object.assign(G.ch ? G.chaser : G.cheese, G.rem.step(dt));
     if (!G.ch) G.cpus = G.remCpu.map((r) => r.step(dt));
   }
   sendState(now);
   hud(dt);
   const still = G.phase === 'over' || G.phase === 'claim';
-  view.draw({ me: G.ch ? 'cheese' : 'chaser', cheese: G.cheese, chaser: G.chaser, cpus: G.cpus, still: G.phase === 'over' }, still ? dt * 0.1 : dt, now / 1000);
+  view.draw({ me: G.ch ? 'cheese' : 'chaser', cheese: G.cheese, chaser: G.chaser, cpus: G.cpus, still: G.phase === 'over' }, G.phase === 'pause' ? 0 : still ? dt * 0.1 : dt, now / 1000);
 }
 top0();
 document.body.classList.add('ready');
