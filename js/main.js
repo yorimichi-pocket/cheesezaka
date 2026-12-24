@@ -1,0 +1,319 @@
+import * as S from './sim.js';
+import { View } from './render.js';
+import { Net, Remote, pack, newCode } from './net.js';
+import { sfx, unlock, setMute, muted } from './sound.js';
+
+const $ = (id) => document.getElementById(id);
+const show = (id) => { for (const e of document.querySelectorAll('.screen')) e.hidden = e.id !== id; document.body.classList.toggle('playing', !id); };
+const m1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
+const view = new View($('c'));
+let net = null, G = null, host = false, solo = false, lastSend = 0, again = [false, false];
+
+// ---------- 操作 ----------
+const keys = new Set(), stick = { id: null, x0: 0, y0: 0, x: 0, y: 0 };
+let pounce = false;
+const R = 52;
+const cv = $('c');
+cv.addEventListener('pointerdown', (e) => {
+  unlock();
+  if (stick.id !== null || !G) return;
+  Object.assign(stick, { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: 0, y: 0 });
+  try { cv.setPointerCapture(e.pointerId); } catch { /* 合成イベント */ }
+  $('joy').hidden = false; $('joy').style.transform = `translate(${e.clientX}px,${e.clientY}px)`; $('knob').style.transform = '';
+});
+cv.addEventListener('pointermove', (e) => {
+  if (e.pointerId !== stick.id) return;
+  let x = (e.clientX - stick.x0) / R, y = (e.clientY - stick.y0) / R;
+  const d = Math.hypot(x, y); if (d > 1) { x /= d; y /= d; }
+  $('knob').style.transform = `translate(${x * R}px,${y * R}px)`;
+  const dead = (v) => (Math.abs(v) < 0.12 ? 0 : Math.max(-1, Math.min(1, (v - Math.sign(v) * 0.12) / 0.7)));
+  stick.x = dead(x); stick.y = dead(-y);
+});
+const lift = (e, fire) => {
+  if (e.pointerId !== stick.id) return;
+  stick.id = null; stick.x = stick.y = 0; $('joy').hidden = true;
+  if (fire) pounce = true;
+};
+cv.addEventListener('pointerup', (e) => lift(e, true));
+cv.addEventListener('pointercancel', (e) => lift(e, false));
+for (const t of ['touchstart', 'touchmove', 'contextmenu', 'gesturestart']) cv.addEventListener(t, (e) => e.preventDefault(), { passive: false });
+addEventListener('keydown', (e) => {
+  if (!G) return;
+  if (/^(Arrow|Space)/.test(e.code)) e.preventDefault();
+  unlock();
+  if (e.code === 'Space' && !e.repeat) pounce = true;
+  keys.add(e.code);
+});
+addEventListener('keyup', (e) => keys.delete(e.code));
+addEventListener('blur', () => keys.clear());
+function input() {
+  const k = (...a) => (a.some((c) => keys.has(c)) ? 1 : 0);
+  const x = k('ArrowRight', 'KeyD') - k('ArrowLeft', 'KeyA'), y = k('ArrowUp', 'KeyW') - k('ArrowDown', 'KeyS');
+  const o = { x: x || stick.x, y: y || stick.y, pounce };
+  pounce = false;
+  return o;
+}
+
+// ---------- 試合 ----------
+const iAmCheese = (round) => solo || (round === 0) === host;
+
+function prepare(m, seed, round, results) {
+  const c = new S.Course(seed), ch = iAmCheese(round);
+  const cheese = S.newCheese(c), chaser = S.newChaser(c, -S.RULES.startGap);
+  if (solo) chaser.cpu = { i: 9, r: S.rng(seed + 5), speed: 0.97, wait: 0, off: 0, offT: 0, aim: 0 };
+  G = { m, seed, round, results, c, ch, cheese, chaser, cpus: [], rem: null, remCpu: [], phase: 'wait', goAt: 0, acc: 0, left: S.RULES.time, beep: 4, oppSt: 'run' };
+  if (!solo) G.rem = new Remote(ch ? chaser : cheese);
+  pounce = false;
+  view.setCourse(c);
+  show(null);
+  $('role').textContent = ch ? 'あなたはチーズ' : 'あなたは追っ手';
+  $('role').className = ch ? 'cheese' : 'chaser';
+  $('tip').textContent = ch ? '上で加速。ジャンプ台で高くはねると捕まらない' : '近づいたら指を離して飛びつく(PCはスペース)';
+  $('intro').hidden = false; $('count').textContent = solo ? '' : '相手を待っています';
+  $('rnd').textContent = solo ? '練習' : `${round + 1}回戦`;
+  $('target').textContent = round === 1 ? `目標 ${m1(results[0])} m` : '';
+  $('toast').textContent = '';
+  if (solo) G.goAt = performance.now() + 3300;
+  else if (host) { G.meReady = true; tryGo(); }
+  else net.send({ k: 'ready', m, r: round });
+}
+let early = null; // こちらの準備より先に届いた ready
+function tryGo() {
+  if (!host || !G || G.phase !== 'wait' || G.goAt) return;
+  if (!early || early.m !== G.m || early.r !== G.round) return;
+  G.goAt = performance.now() + 3300;
+  net.send({ k: 'go', m: G.m, r: G.round, at: G.goAt });
+}
+function newMatch() {
+  again = [false, false];
+  const m = (Date.now() % 1e9), seed = (Math.random() * 2 ** 31) | 0;
+  if (!solo) net.send({ k: 'match', m, seed });
+  prepare(m, seed, 0, []);
+}
+
+function finish(dist, why) { // どちらの端末でも、確定した記録で1回だけ呼ぶ
+  if (!G || G.phase === 'over') return;
+  G.phase = 'over'; G.results[G.round] = dist;
+  sfx(why === 'time' ? 'win' : 'catch'); view.shake = 1;
+  view.puff(G.cheese.s, G.cheese.x, 0.6, 14);
+  const g = G;
+  $('count').textContent = ''; $('intro').hidden = true;
+  $('big').textContent = why === 'time' ? '逃げきった！' : why === 'cpu' ? 'CPUに捕まった！' : '捕まった！';
+  $('bigsub').textContent = `${m1(dist)} m`;
+  $('banner').hidden = false;
+  setTimeout(() => {
+    if (G !== g) return;
+    $('banner').hidden = true;
+    if (!solo && g.round === 0) prepare(g.m, g.seed, 1, g.results);
+    else result(g);
+  }, 3000);
+}
+function endAsCheese(why) {
+  const d = Math.max(0, Math.round(G.cheese.s * 10) / 10);
+  if (!solo) net.send({ k: 'end', m: G.m, r: G.round, d, why });
+  finish(d, why);
+}
+
+function result(g) {
+  G = null; hideHud();
+  show('result');
+  const a = g.results[host || solo ? 0 : 1], b = g.results[host ? 1 : 0];
+  $('barB').parentElement.hidden = solo;
+  if (solo) $('verdict').textContent = '記録';
+  else { $('verdict').textContent = a > b ? 'あなたの勝ち！' : a < b ? 'あなたの負け' : '引き分け'; sfx(a >= b ? 'win' : 'lose'); }
+  const top = Math.max(a, solo ? 0 : b, 1);
+  $('distA').textContent = `${m1(a)} m`; $('barA').style.width = `${(a / top) * 100}%`;
+  if (!solo) { $('distB').textContent = `${m1(b)} m`; $('barB').style.width = `${(b / top) * 100}%`; }
+  $('again').disabled = false; $('again').textContent = 'もう1回';
+  $('againNote').textContent = solo ? '' : again[1] ? '相手はもう1回を希望しています' : '新しいコースで対戦します';
+}
+function checkAgain() {
+  if (again[0] && again[1] && host) newMatch();
+}
+$('again').onclick = () => {
+  unlock();
+  if (solo) return newMatch();
+  again[0] = true; net.send({ k: 'again' });
+  $('again').disabled = true; $('again').textContent = '相手を待っています'; $('againNote').textContent = '';
+  checkAgain();
+};
+
+// ---------- 通信 ----------
+function onData(d) {
+  const same = G && d.m === G.m && d.r === G.round;
+  switch (d.k) {
+    case 'match': if (!host) { again = [false, false]; prepare(d.m, d.seed, 0, []); } break;
+    case 'ready': if (host) { early = d; tryGo(); } break;
+    case 'go': if (same) G.goAt = d.at - net.offset; break;
+    case 'again': again[1] = true; if (!$('result').hidden && !again[0]) $('againNote').textContent = '相手はもう1回を希望しています'; checkAgain(); break;
+    case 'catch': if (same && G.ch && G.phase === 'run') endAsCheese('human'); break;
+    case 'end': if (same && !G.ch) { G.cheese.s = d.d; finish(d.d, d.why); } break;
+    case 's':
+      if (!same || G.phase === 'over') break;
+      G.rem.push(d.e, net.age(d.t), d.t, d.st);
+      if (G.ch) { if (d.st !== G.oppSt) { G.oppSt = d.st; if (d.st === 'lunge' && G.cheese.s - G.rem.e.s < 12) sfx('lunge'); } } else {
+        G.left = d.left - net.age(d.t);
+        d.c.forEach((q, i) => { (G.remCpu[i] ||= new Remote(S.newChaser(G.c, q[0]))).push(q, net.age(d.t), d.t, q[6]); });
+        if (d.c.length > (G.nCpu || 0)) { G.nCpu = d.c.length; toast('CPUの追っ手が増えた！'); }
+      }
+  }
+}
+const NET_TEXT = {
+  ready: '', noroom: '部屋が見つかりません。相手の画面が開いているか確認してください。自動で探し直しています。',
+  neterr: '接続の中継につながりません。電波を確認してください。自動でつなぎ直しています。',
+  full: 'この部屋では別の2人が対戦中です。', unsupported: 'このブラウザでは対戦できません。SafariかChromeで開いてください。',
+};
+function connect(code) {
+  net?.close();
+  net = new Net(code, host, {
+    status: (k) => { if (net?.live) return; $('netmsg').textContent = NET_TEXT[k] || ''; if (k === 'full') $('roomState').textContent = '入れませんでした'; },
+    open: () => { $('netmsg').textContent = ''; sfx('go'); lobby(); },
+    lost: () => { G = null; early = null; again = [false, false]; hideHud(); lobby(); $('netmsg').textContent = '相手との接続が切れました。つながると、試合を最初から始められます。'; },
+    data: onData,
+  });
+  lobby();
+}
+function lobby() {
+  if (G) return;
+  show('room');
+  const on = net.live;
+  $('roomState').textContent = on ? 'つながりました！' : host ? '相手を待っています' : '部屋につないでいます';
+  $('invite').hidden = !host || on;
+  $('start').hidden = !(host && on);
+  $('roomNote').textContent = on ? (host ? '1回戦はあなたがチーズです' : '1回戦はあなたが追っ手です。相手が始めるのを待っています') : host ? 'リンクを送ったら、この画面を開いたまま待ってください' : '';
+}
+const link = () => `${location.origin}${location.pathname}#${net.code}`;
+$('make').onclick = () => { unlock(); host = true; solo = false; connect(newCode()); $('url').value = link(); $('share').hidden = !navigator.share; };
+$('share').onclick = () => navigator.share({ title: 'にげろ！チーズ坂', text: 'チーズ坂で勝負！', url: link() }).catch(() => {});
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText(link()); } catch { $('url').select(); document.execCommand('copy'); }
+  $('copy').textContent = 'コピーしました'; setTimeout(() => { $('copy').textContent = 'リンクをコピー'; }, 1800);
+};
+$('start').onclick = () => { unlock(); if (net?.live) newMatch(); };
+$('solo').onclick = () => { unlock(); solo = true; host = true; newMatch(); };
+$('join').onclick = () => { unlock(); solo = false; host = false; connect(location.hash.slice(1)); };
+const home = () => {
+  net?.close(); net = null; G = null; solo = false; hideHud();
+  history.replaceState(null, '', location.pathname + location.search);
+  $('netmsg').textContent = ''; top0();
+};
+for (const b of document.querySelectorAll('.home')) b.onclick = home;
+$('mute').onclick = () => { setMute(!muted()); label(); };
+const label = () => { $('mute').textContent = muted() ? '音 オフ' : '音 オン'; };
+label();
+function top0() {
+  const inv = /^#[a-z2-9]{8}$/.test(location.hash);
+  $('join').hidden = !inv; $('make').hidden = inv; $('solo').hidden = inv; $('invited').hidden = !inv;
+  show('title');
+}
+addEventListener('hashchange', () => { if (!G && !net) top0(); });
+addEventListener('pagehide', (e) => { if (!e.persisted) net?.send({ k: 'bye' }); });
+
+// ---------- 表示 ----------
+let toastT = 0;
+function toast(t) { $('toast').textContent = t; toastT = 1.6; }
+const chips = [...Array(6)].map((_, i) => { const d = document.createElement('div'); d.className = i ? 'chip' : 'chip foe'; d.hidden = true; $('chips').append(d); return d; });
+function hideHud() { chips.forEach((c) => { c.hidden = true; }); $('banner').hidden = true; $('intro').hidden = true; $('joy').hidden = true; stick.id = null; stick.x = stick.y = 0; }
+function hud(dt) {
+  const z = G.cheese, h = G.chaser, all = [h, ...G.cpus];
+  $('dist').textContent = Math.max(0, Math.floor(z.s));
+  $('time').textContent = Math.max(0, Math.ceil(G.left)); $('time').classList.toggle('hot', G.left <= 10);
+  $('gap').textContent = Math.round(Math.abs(z.s - h.s));
+  toastT -= dt; if (toastT <= 0) $('toast').textContent = '';
+  // チーズ側: カメラに映らない後ろの追っ手を下端に出す
+  chips.forEach((el, i) => {
+    const e = all[i], d = e ? z.s - e.s : 0, on = G.ch && G.phase === 'run' && e && d > 1.5 && d < 30;
+    el.hidden = !on; if (!on) return;
+    const x = 50 + Math.max(-44, Math.min(44, (e.x - z.x) * 6));
+    el.style.left = `${x}%`; el.style.transform = `translateX(-50%) scale(${1.25 - d / 50})`; el.style.opacity = 1.15 - d / 32; el.style.zIndex = 99 - Math.round(d);
+    const t = `▲ ${Math.round(d)}m`; if (el.textContent !== t) el.textContent = t;
+    el.classList.toggle('near', d < 5);
+  });
+}
+
+const EV = { bump: 'bump', wall: 'soft', bush: 'bush', jump: 'jump', land: 'soft', lunge: 'lunge', trip: 'bump', miss: 'soft' };
+let bushT = 0;
+function feel(e) {
+  if (!e.ev) return;
+  if (e.ev === 'bush') { if (bushT > 0) return; bushT = 0.4; }
+  if (EV[e.ev]) sfx(EV[e.ev]);
+  if (e.ev === 'bump' || e.ev === 'trip') { view.shake = 0.8; navigator.vibrate?.(40); }
+  if (e.ev !== 'jump' && e.ev !== 'lunge') view.puff(e.s, e.x);
+}
+
+function step(inp) {
+  const { c, cheese: z, chaser: h } = G;
+  if (G.ch) {
+    S.stepCheese(c, z, inp); feel(z);
+    if (solo) S.stepChaser(c, h, S.cpuThink(c, h, z));
+    if (G.cpus.length < S.cpuCount(z.s)) { G.cpus.push(S.newCpu(c, z, G.cpus.length, G.seed)); toast('CPUの追っ手が増えた！'); }
+    for (const e of G.cpus) S.stepChaser(c, e, S.cpuThink(c, e, z));
+    for (const e of G.cpus) if (S.catches(e, z)) return endAsCheese('cpu');
+    if (solo && S.catches(h, z)) return endAsCheese('cpu');
+  } else {
+    S.stepChaser(c, h, inp); feel(h);
+    if (S.isLost(h, z)) { S.respawn(c, h, z); view.snap = true; toast('チーズの後ろに復帰'); }
+    if (S.catches(h, z) && G.rem.stale < 700) { G.phase = 'claim'; G.claimT = performance.now(); net.send({ k: 'catch', m: G.m, r: G.round }); }
+  }
+}
+function sendState(now) {
+  if (solo || !G || G.phase === 'wait' || G.phase === 'over' || now - lastSend < 48) return;
+  lastSend = now;
+  const me = G.ch ? G.cheese : G.chaser, d = { k: 's', m: G.m, r: G.round, t: now, e: pack(me), st: me.st || 'run' };
+  if (G.ch) { d.left = G.left; d.c = G.cpus.map((e) => [...pack(e), e.st]); }
+  net.send(d);
+}
+
+// タイトルの背景: 自動で転がり続ける
+let dm = null;
+function demo(dt, now) {
+  if (!dm || view.c !== dm.c || dm.z.s > 1500) {
+    const c = new S.Course(2024), z = S.newCheese(c); z.s = 60; z.x = c.center(60);
+    dm = { c, z, p: [0, 1, 2].map((i) => S.newCpu(c, z, i, 9)), acc: 0 };
+    dm.p.forEach((e, i) => { e.s = z.s - 1 + i * 1.6; e.x = z.x + [-2.4, 2.2, -3.6][i]; }); view.setCourse(c);
+  }
+  const { c, z, p } = dm;
+  for (dm.acc += dt; dm.acc >= S.DT; dm.acc -= S.DT) {
+    S.stepCheese(c, z, { x: S.steer(c, z, 0, 20, 0.8), y: -0.45 });
+    p.forEach((e, i) => { S.stepChaser(c, e, { x: S.steer(c, e, z.x - c.center(z.s) + [-2.4, 2.2, -3.8][i], 14, 0.6), y: z.s + [0.5, 2, -1.5][i] > e.s ? 0.6 : -0.9, pounce: false }); if (z.s - e.s > 14) S.respawn(c, e, z); });
+  }
+  view.draw({ me: 'cheese', cheese: z, chaser: p[0], cpus: p.slice(1) }, dt, now / 1000);
+}
+
+let prev = performance.now();
+function frame() {
+  requestAnimationFrame(frame);
+  const now = performance.now(), dt = Math.min(0.25, (now - prev) / 1000);
+  view.adapt(now - prev); prev = now; bushT -= dt;
+  if (!G) { if (!$('title').hidden) demo(dt, now); return; }
+  if (G.phase === 'wait') {
+    pounce = false;
+    if (G.goAt) {
+      const n = Math.ceil((G.goAt - now) / 1000);
+      if (n < G.beep) { G.beep = n; if (n > 0 && n <= 3) { $('count').textContent = n; sfx('beep'); } }
+      if (now >= G.goAt) { G.phase = 'run'; G.endAt = G.goAt + S.RULES.time * 1000; $('intro').hidden = true; toast(G.ch ? 'にげろ！' : 'つかまえろ！'); sfx('go'); }
+    }
+  }
+  if (G.phase === 'run') {
+    if (G.ch) G.left = (G.endAt - now) / 1000; else G.left -= dt;
+    G.acc += dt;
+    const inp = input();
+    while (G.acc >= S.DT && G.phase === 'run') { G.acc -= S.DT; step(inp); inp.pounce = false; }
+    if (G.phase === 'run' && G.ch && G.left <= 0) endAsCheese('time');
+  }
+  if (G.rem && G.phase !== 'over') {
+    Object.assign(G.ch ? G.chaser : G.cheese, G.rem.step(dt));
+    if (!G.ch) G.cpus = G.remCpu.map((r) => r.step(dt));
+  }
+  sendState(now);
+  hud(dt);
+  const still = G.phase === 'over' || G.phase === 'claim';
+  view.draw({ me: G.ch ? 'cheese' : 'chaser', cheese: G.cheese, chaser: G.chaser, cpus: G.cpus, still: G.phase === 'over' }, still ? dt * 0.1 : dt, now / 1000);
+}
+top0();
+document.body.classList.add('ready');
+requestAnimationFrame(frame);
+document.addEventListener('visibilitychange', () => { prev = performance.now(); });
+// 画面が消えないようにする(対応端末のみ)
+document.addEventListener('pointerdown', () => { if (!document.hidden) navigator.wakeLock?.request('screen').catch(() => {}); });
+if (window.CHEESE_TEST) window.CHEESE_TEST.get = () => ({ G, net, S, view });
