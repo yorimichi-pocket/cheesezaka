@@ -1,7 +1,7 @@
-import * as S from './sim.js?v=c36de10a';
-import { View } from './render.js?v=c36de10a';
-import { Net, Remote, pack, newCode } from './net.js?v=c36de10a';
-import { sfx, unlock, setMute, muted } from './sound.js?v=c36de10a';
+import * as S from './sim.js?v=7fbef169';
+import { View } from './render.js?v=7fbef169';
+import { Net, Remote, pack, newCode } from './net.js?v=7fbef169';
+import { sfx, unlock, setMute, muted } from './sound.js?v=7fbef169';
 
 const $ = (id) => document.getElementById(id);
 const show = (id) => { for (const e of document.querySelectorAll('.screen')) e.hidden = e.id !== id; document.body.classList.toggle('playing', !id); };
@@ -252,7 +252,7 @@ function hud(dt) {
     el.hidden = !on; if (!on) return;
     const x = 50 + Math.max(-44, Math.min(44, (e.x - z.x) * (G.ch ? 6 : -6)));
     el.style.left = `${x}%`; el.style.transform = `translateX(-50%) scale(${1.25 - Math.abs(d) / 50})`; el.style.opacity = G.ch ? 1.15 - d / 32 : 1; el.style.zIndex = 99 - Math.round(d);
-    const t = G.ch ? `▲ ${Math.round(d)}m` : `▼ チーズは後ろ ${Math.round(-d)}m`; if (el.textContent !== t) el.textContent = t;
+    const t = G.ch ? `▲ ${Math.round(d)}m` : `▼ チーズは後ろ ${Math.round(-d)}m・下で止まれる`; if (el.textContent !== t) el.textContent = t;
     el.classList.toggle('near', G.ch && d < 5);
   });
 }
@@ -287,7 +287,11 @@ function tween(e, a) {
 function step(inp) {
   const { c, cheese: z, chaser: h } = G;
   if (G.ch || solo) {
-    if (G.ch) { S.stepCheese(c, z, inp); feel(z); } else {
+    if (G.ch) {
+      S.stepCheese(c, z, inp); feel(z);
+      if (z.heat >= 1 && !G.hot) { G.hot = true; toast('ブレーキが効かない！'); }
+      if (z.heat < 0.4) G.hot = false;
+    } else {
       S.stepCheese(c, z, S.cheeseThink(c, z, [h, ...G.cpus], G.bot));
       chase(inp);
     }

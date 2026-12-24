@@ -6,7 +6,7 @@ export const RULES = {
   cpuEvery: 100, cpuMax: 5, missTime: 1.5, tripTime: 1.0, safeHeight: 1.2,
 };
 const G = 20;
-export const CHEESE = { max: 20, cruise: 15, slow: 6, lat: 9, latAcc: 34, r: 0.75 };
+export const CHEESE = { max: 20, cruise: 15, slow: 6, fade: 13, lat: 9, latAcc: 34, r: 0.75 };
 export const CHASER = { max: CHEESE.max * 1.05, cruise: 16, slow: 7, lat: 7, latAcc: 15, r: 0.45 };
 
 export function rng(a) {
@@ -126,7 +126,10 @@ export function stepCheese(c, e, inp, dt = DT) {
     }
   }
   const p = CHEESE, y = inp.y;
-  let tgt = y >= 0 ? p.cruise + (p.max - p.cruise) * y : p.cruise + (p.cruise - p.slow) * y;
+  // 下り坂なのでブレーキは長く続かない(押し続けると約1.5秒で効かなくなり、離すと戻る)
+  e.heat = clamp((e.heat || 0) + (y < -0.1 ? dt / 1.5 : -dt / 3), 0, 1);
+  const slow = p.slow + (p.fade - p.slow) * clamp((e.heat - 0.5) * 2, 0, 1);
+  let tgt = y >= 0 ? p.cruise + (p.max - p.cruise) * y : p.cruise + (p.cruise - slow) * y;
   if (bush) { tgt = Math.min(tgt, 7); if (e.vs > 9) e.ev = 'bush'; }
   if (!air) e.vs = toward(e.vs, tgt, (e.vs < tgt ? 11 * (1.12 - e.vs / p.max) : bush ? 32 : y < 0 ? 13 : 5) * dt);
   e.vx = toward(e.vx, inp.x * p.lat + c.bend(e.s) * e.vs, p.latAcc * (air ? 0.4 : 1) * dt);
@@ -139,6 +142,7 @@ export function stepCheese(c, e, inp, dt = DT) {
 export function stepChaser(c, e, inp, dt = DT) {
   e.ev = '';
   const p = CHASER, k = (e.cpu ? e.cpu.speed : 1) * (1 + dash(e));
+  const slow = e.lead < -0.5 ? 0 : p.slow; // チーズを追い越したら、止まって待てる
   e.t -= dt; e.ghostT -= dt;
   if (e.ghostT <= 0) e.ghost = -1;
   if (e.st === 'miss' || e.st === 'trip') {
@@ -147,7 +151,7 @@ export function stepChaser(c, e, inp, dt = DT) {
   } else if (e.st === 'lunge') {
     if (e.t <= 0) { e.st = 'miss'; e.t = RULES.missTime; e.ev = 'miss'; }
   } else {
-    let tgt = (inp.y >= 0 ? p.cruise + (p.max - p.cruise) * inp.y : p.cruise + (p.cruise - p.slow) * inp.y) * k;
+    let tgt = (inp.y >= 0 ? p.cruise + (p.max - p.cruise) * inp.y : p.cruise + (p.cruise - slow) * inp.y) * k;
     if (e.bush) tgt = Math.min(tgt, 8);
     e.vs = toward(e.vs, tgt, (e.vs < tgt ? 13 * (1.12 - e.vs / (p.max * Math.max(1, k))) : e.bush ? 32 : inp.y < 0 ? 13 : 6) * dt);
     e.vx = toward(e.vx, inp.x * p.lat + c.bend(e.s) * e.vs, p.latAcc * dt);
@@ -215,7 +219,7 @@ export function cpuThink(c, e, z, dt = DT) {
   if (a.offT <= 0) { a.offT = 1 + a.r() * 1.5; a.off = (a.r() * 2 - 1) * 2.6; }
   const gap = z.s - e.s;
   const off = gap < 5 ? a.off * 0.31 : a.off;
-  const inp = { x: steer(c, e, (gap > 25 ? 0 : z.x - c.center(z.s) + clamp((z.vx - c.bend(z.s) * z.vs) * 0.05, -2, 2)) + off, Math.max(13, e.vs * 0.95), CHASER.r), y: gap < -1 ? -1 : 1, pounce: false };
+  const inp = { x: steer(c, e, (gap > 25 ? 0 : z.x - c.center(z.s) + clamp((z.vx - c.bend(z.s) * z.vs) * 0.05, -2, 2)) + off, Math.max(13, e.vs * 0.95), CHASER.r), y: gap < -6 ? -1 : gap < -1 ? -0.56 : 1, pounce: false };
   if (e.st === 'run' && gap > 0.2 && gap < 3.2 && Math.abs(z.x - e.x) < 1.5) {
     a.aim += dt;
     if (a.aim > 0.24) { inp.pounce = true; a.aim = 0; }

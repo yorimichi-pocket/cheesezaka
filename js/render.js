@@ -1,7 +1,7 @@
-import * as T from '../vendor/three.min.js?v=c36de10a';
-import { rng } from './sim.js?v=c36de10a';
-import { textures, wrapMat, mesh, noise, clamp, mix, smooth, smin } from './sculpt.js?v=c36de10a';
-import { Runner } from './runner.js?v=c36de10a';
+import * as T from '../vendor/three.min.js?v=7fbef169';
+import { rng } from './sim.js?v=7fbef169';
+import { textures, wrapMat, mesh, noise, clamp, mix, smooth, smin } from './sculpt.js?v=7fbef169';
+import { Runner } from './runner.js?v=7fbef169';
 
 const CH = 26, HAZE = 0x9dbcc4, UP = new T.Vector3(0, 1, 0);
 const SUN = new T.Vector3(-0.52, 0.72, 0.3).normalize();
