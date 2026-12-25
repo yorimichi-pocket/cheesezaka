@@ -115,8 +115,13 @@ export function stepCheese(c, e, inp, dt = DT) {
       }
       continue;
     }
+    if (o.id === e.over) continue;
     const k = hit(o, e, CHEESE.r);
     if (!k) continue;
+    if (o.type === 'log' && !air && k.ns < -0.9 && e.vs > 11) { // 丸太: まっすぐ当たるほどよくはねる。斜めだとはね返る
+      const q = 1 - Math.abs(e.vx / e.vs) / 0.3;
+      if (q > 0) { e.over = o.id; e.h = 0.45; e.vy = 3 + 1.8 * q; e.vs *= 0.8 + 0.14 * q; e.ev = 'hop'; continue; }
+    }
     if (o.type === 'bush') { bush = true; continue; }
     e.s += k.ns * k.pen; e.x += k.nx * k.pen;
     const vn = e.vs * k.ns + e.vx * k.nx;
@@ -135,6 +140,7 @@ export function stepCheese(c, e, inp, dt = DT) {
   if (!air) e.vs = toward(e.vs, tgt, (e.vs < tgt ? 11 * (1.12 - e.vs / p.max) : bush ? 32 : y < 0 ? 13 : 5) * dt);
   e.vx = toward(e.vx, inp.x * p.lat + c.bend(e.s) * e.vs, p.latAcc * (air ? 0.4 : 1) * dt);
   e.s += e.vs * dt; e.x += e.vx * dt;
+  if (e.over !== undefined && e.over !== -1 && !c.near(e.s - 1.4, e.s + 1.4).some((o) => o.id === e.over)) e.over = -1;
   e.vy -= G * dt; e.h += e.vy * dt;
   if (e.h <= 0) { if (e.vy < -6) { e.vy *= -0.25; if (!e.ev) e.ev = 'land'; } else e.vy = 0; e.h = 0; }
   if (walls(c, e, p.r) && !e.ev) e.ev = 'wall';

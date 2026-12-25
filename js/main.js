@@ -1,7 +1,7 @@
-import * as S from './sim.js?v=6e73bc2d';
-import { View } from './render.js?v=6e73bc2d';
-import { Net, Remote, pack, newCode } from './net.js?v=6e73bc2d';
-import { sfx, unlock, setMute, muted } from './sound.js?v=6e73bc2d';
+import * as S from './sim.js?v=71fc5f59';
+import { View } from './render.js?v=71fc5f59';
+import { Net, Remote, pack, newCode } from './net.js?v=71fc5f59';
+import { sfx, unlock, setMute, muted } from './sound.js?v=71fc5f59';
 
 const $ = (id) => document.getElementById(id);
 const show = (id) => { for (const e of document.querySelectorAll('.screen')) e.hidden = e.id !== id; document.body.classList.toggle('playing', !id); };
@@ -261,7 +261,7 @@ function hud(dt) {
   });
 }
 
-const EV = { bump: 'bump', wall: 'soft', bush: 'bush', jump: 'jump', land: 'soft', lunge: 'lunge', trip: 'bump', miss: 'soft' };
+const EV = { bump: 'bump', wall: 'soft', bush: 'bush', jump: 'jump', hop: 'hop', land: 'soft', lunge: 'lunge', trip: 'bump', miss: 'soft' };
 let bushT = 0;
 function feel(e) {
   if (!e.ev) return;

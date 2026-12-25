@@ -1,6 +1,6 @@
 // 形と質感の素を数式から作る(外部素材は使わない)
-import * as T from '../vendor/three.min.js?v=6e73bc2d';
-import { rng } from './sim.js?v=6e73bc2d';
+import * as T from '../vendor/three.min.js?v=71fc5f59';
+import { rng } from './sim.js?v=71fc5f59';
 
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export const mix = (a, b, t) => a + (b - a) * t;
