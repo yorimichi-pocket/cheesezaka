@@ -1,10 +1,11 @@
-import * as S from './sim.js?v=7fbef169';
-import { View } from './render.js?v=7fbef169';
-import { Net, Remote, pack, newCode } from './net.js?v=7fbef169';
-import { sfx, unlock, setMute, muted } from './sound.js?v=7fbef169';
+import * as S from './sim.js?v=6e73bc2d';
+import { View } from './render.js?v=6e73bc2d';
+import { Net, Remote, pack, newCode } from './net.js?v=6e73bc2d';
+import { sfx, unlock, setMute, muted } from './sound.js?v=6e73bc2d';
 
 const $ = (id) => document.getElementById(id);
 const show = (id) => { for (const e of document.querySelectorAll('.screen')) e.hidden = e.id !== id; document.body.classList.toggle('playing', !id); };
+const rec = (g, i) => `${m1(g.results[i])} m${g.results[i] >= S.RULES.goal ? ` ${m1(g.times[i])}秒` : ''}`; // ゴールしたら時間も
 const m1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
 const view = new View($('c'));
 let net = null, G = null, host = false, solo = false, lastSend = 0, again = [false, false];
@@ -57,11 +58,11 @@ function input() {
 // ---------- 試合 ----------
 const iAmCheese = (round) => (solo ? solo === 'cheese' : (round === 0) === host); // solo: false / 'cheese' / 'chaser'
 
-function prepare(m, seed, round, results) {
+function prepare(m, seed, round, results, times = []) {
   const c = new S.Course(seed), ch = iAmCheese(round);
   const cheese = S.newCheese(c), chaser = S.newChaser(c, -S.RULES.startGap);
   if (solo && ch) chaser.cpu = { i: 9, r: S.rng(seed + 5), speed: 0.98, off: 0, offT: 0, aim: 0 };
-  G = { m, seed, round, results, c, ch, cheese, chaser, cpus: [], rem: null, remCpu: [], phase: 'wait', goAt: 0, acc: 0, left: S.RULES.time, beep: 4, oppSt: 'run' };
+  G = { m, seed, round, results, times, c, ch, cheese, chaser, cpus: [], rem: null, remCpu: [], phase: 'wait', goAt: 0, acc: 0, left: S.RULES.time, beep: 4, oppSt: 'run' };
   if (solo && !ch) G.bot = S.newCheeseBot(seed);
   if (!solo) G.rem = new Remote(ch ? chaser : cheese);
   pounce = false;
@@ -72,7 +73,7 @@ function prepare(m, seed, round, results) {
   $('tip').textContent = ch ? '上で加速。ジャンプ台で高くはねると捕まらない' : '近づいたら指を離して飛びつく(PCはスペース)';
   $('intro').hidden = false; $('count').textContent = solo ? '' : '相手を待っています';
   $('rnd').textContent = solo ? '練習' : `${round + 1}回戦`;
-  $('target').textContent = round === 1 ? `目標 ${m1(results[0])} m` : '';
+  $('target').textContent = round === 1 ? `目標 ${rec(G, 0)}` : `ゴール ${S.RULES.goal} m`;
   $('toast').textContent = '';
   if (solo) G.goAt = performance.now() + 3300;
   else if (host) { G.meReady = true; tryGo(); }
@@ -92,41 +93,44 @@ function newMatch() {
   prepare(m, seed, 0, []);
 }
 
-function finish(dist, why) { // どちらの端末でも、確定した記録で1回だけ呼ぶ
+function finish(dist, why, t) { // どちらの端末でも、確定した記録で1回だけ呼ぶ
   if (!G || G.phase === 'over') return;
-  G.phase = 'over'; G.why = why; G.results[G.round] = dist;
-  sfx(why === 'time' ? 'win' : 'catch'); view.shake = 1;
+  G.phase = 'over'; G.why = why; G.results[G.round] = dist; G.times[G.round] = t;
+  const safe = why === 'time' || why === 'goal';
+  sfx(safe ? 'win' : 'catch'); view.shake = safe ? 0 : 1;
   view.puff(G.cheese.s, G.cheese.x, 0.6, 14);
   const g = G;
   $('count').textContent = ''; $('intro').hidden = true; $('menu').hidden = true; $('toast').textContent = '';
-  $('big').textContent = why === 'time' ? (G.ch ? '逃げきった！' : '逃げられた！') : !G.ch ? (why === 'cpu' ? 'CPUが捕まえた！' : '捕まえた！') : why === 'cpu' ? 'CPUに捕まった！' : '捕まった！';
-  $('bigsub').textContent = `${m1(dist)} m`;
+  $('big').textContent = why === 'goal' ? (G.ch ? 'ゴール！' : 'ゴールされた！') : why === 'time' ? (G.ch ? '逃げきった！' : '逃げられた！') : !G.ch ? (why === 'cpu' ? 'CPUが捕まえた！' : '捕まえた！') : why === 'cpu' ? 'CPUに捕まった！' : '捕まった！';
+  $('bigsub').textContent = rec(G, G.round);
   $('banner').hidden = false;
   setTimeout(() => {
     if (G !== g) return;
     $('banner').hidden = true;
-    if (!solo && g.round === 0) prepare(g.m, g.seed, 1, g.results);
+    if (!solo && g.round === 0) prepare(g.m, g.seed, 1, g.results, g.times);
     else result(g);
   }, 3000);
 }
 function endAsCheese(why) {
-  const d = Math.max(0, Math.round(G.cheese.s * 10) / 10);
-  if (!solo) net.send({ k: 'end', m: G.m, r: G.round, d, why });
-  finish(d, why);
+  const d = why === 'goal' ? S.RULES.goal : Math.max(0, Math.min(S.RULES.goal - 0.1, Math.round(G.cheese.s * 10) / 10)), t = Math.round((S.RULES.time - G.left) * 10) / 10;
+  if (!solo) net.send({ k: 'end', m: G.m, r: G.round, d, why, t });
+  finish(d, why, t);
 }
 
 function result(g) {
   G = null; hideHud();
   show('result');
-  const a = g.results[host || solo ? 0 : 1], b = g.results[host ? 1 : 0];
+  const ia = host || solo ? 0 : 1, ib = 1 - ia, a = g.results[ia], b = g.results[ib];
+  const win = a !== b ? a - b : a >= S.RULES.goal ? g.times[ib] - g.times[ia] : 0; // 両者ゴールなら早いほう
   $('barB').closest('.row').hidden = solo;
   $('whoA').textContent = !solo ? 'あなた' : g.ch ? '逃げた距離' : 'チーズが逃げた距離';
-  if (solo) $('verdict').textContent = g.ch ? '記録' : g.why === 'human' ? '捕まえた！' : '逃げられた';
-  else { $('verdict').textContent = a > b ? 'あなたの勝ち！' : a < b ? 'あなたの負け' : '引き分け'; sfx(a >= b ? 'win' : 'lose'); }
+  if (solo) $('verdict').textContent = g.ch ? (g.why === 'goal' ? 'ゴール！' : '記録') : g.why === 'human' ? '捕まえた！' : '逃げられた';
+  else { $('verdict').textContent = win > 0 ? 'あなたの勝ち！' : win < 0 ? 'あなたの負け' : '引き分け'; sfx(win >= 0 ? 'win' : 'lose'); }
   const top = Math.max(a, solo ? 0 : b, 1);
-  $('distA').textContent = `${m1(a)} m`; $('barA').style.width = `${(a / top) * 100}%`;
-  if (!solo) { $('distB').textContent = `${m1(b)} m`; $('barB').style.width = `${(b / top) * 100}%`; }
+  $('distA').textContent = rec(g, ia); $('barA').style.width = `${(a / top) * 100}%`;
+  if (!solo) { $('distB').textContent = rec(g, ib); $('barB').style.width = `${(b / top) * 100}%`; }
   $('again').disabled = false; $('again').textContent = 'もう1回';
+  if (!solo && a === b && win) $('verdict').textContent += '(タイム差)';
   $('againNote').textContent = solo ? (g.ch ? '' : '短い距離で捕まえるほど上手です') : again[1] ? '相手はもう1回を希望しています' : '新しいコースで対戦します';
 }
 function checkAgain() {
@@ -171,7 +175,7 @@ function onData(d) {
     case 'pause': if (same) pause(false); break;
     case 'resume': if (same) resume(false); break;
     case 'catch': if (same && G.ch && (G.phase === 'run' || G.phase === 'pause')) endAsCheese('human'); break;
-    case 'end': if (same && !G.ch) { G.cheese.s = d.d; finish(d.d, d.why); } break;
+    case 'end': if (same && !G.ch) { G.cheese.s = d.d; finish(d.d, d.why, d.t); } break;
     case 's':
       if (!same || G.phase === 'over') break;
       G.rem.push(d.e, net.age(d.t), d.t, d.st);
@@ -298,6 +302,7 @@ function step(inp) {
     if (solo && G.ch) S.stepChaser(c, h, S.cpuThink(c, h, z));
     if (!G.bot && G.cpus.length < S.cpuCount(z.s)) { G.cpus.push(S.newCpu(c, z, G.cpus.length, G.seed)); toast('CPUの追っ手が増えた！'); }
     for (const e of G.cpus) S.stepChaser(c, e, S.cpuThink(c, e, z));
+    if (z.s >= S.RULES.goal) return endAsCheese('goal');
     if (solo && S.catches(h, z)) return endAsCheese(G.ch ? 'cpu' : 'human');
     for (const e of G.cpus) if (S.catches(e, z)) return endAsCheese('cpu');
   } else {
@@ -316,7 +321,7 @@ function sendState(now) {
 // タイトルの背景: 自動で転がり続ける
 let dm = null;
 function demo(dt, now) {
-  if (!dm || view.c !== dm.c || dm.z.s > 1500) {
+  if (!dm || view.c !== dm.c || dm.z.s > 960) {
     const c = new S.Course(2024), z = S.newCheese(c); z.s = 60; z.x = c.center(60);
     dm = { c, z, p: [0, 1, 2].map((i) => S.newCpu(c, z, i, 9)), acc: 0 };
     dm.p.forEach((e, i) => { e.s = z.s - 1 + i * 1.6; e.x = z.x + [-2.4, 2.2, -3.6][i]; }); view.setCourse(c);

@@ -2,12 +2,12 @@
 // 座標: s=坂に沿った距離(m), x=横位置(m), h=地面からの高さ(m)
 export const DT = 1 / 60;
 export const RULES = {
-  time: 90, startGap: 15, spawnGap: 20, dashFrom: 14, dashFull: 38, dashMax: 0.35,
+  time: 90, goal: 1000, startGap: 15, spawnGap: 20, dashFrom: 14, dashFull: 38, dashMax: 0.35,
   cpuEvery: 100, cpuMax: 5, missTime: 1.5, tripTime: 1.0, safeHeight: 1.2,
 };
 const G = 20;
 export const CHEESE = { max: 20, cruise: 15, slow: 6, fade: 13, lat: 9, latAcc: 34, r: 0.75 };
-export const CHASER = { max: CHEESE.max * 1.05, cruise: 16, slow: 7, lat: 7, latAcc: 15, r: 0.45 };
+export const CHASER = { max: CHEESE.max * 1.05, cruise: 16, slow: 7, back: 6.5, lat: 7, latAcc: 15, r: 0.45 };
 
 export function rng(a) {
   return () => {
@@ -46,6 +46,7 @@ export class Course {
     out = [];
     const r = rng(this.seed ^ Math.imul(i + 1, 0x9e3779b1));
     const s0 = 45 + i * 13;
+    if (s0 > RULES.goal - 14 && s0 < RULES.goal + 25) { this.rows.set(i, out); return out; } // ゴール前後は空ける
     const w = this.half(s0) - 0.6;
     const lane = (r() * 2 - 1) * (w - 2.2); // 必ず通れるすき間
     const n = 1 + (r() < 0.25 + s0 / 900 ? 1 : 0) + (r() < s0 / 1500 ? 1 : 0);
@@ -153,7 +154,8 @@ export function stepChaser(c, e, inp, dt = DT) {
   } else {
     let tgt = (inp.y >= 0 ? p.cruise + (p.max - p.cruise) * inp.y : p.cruise + (p.cruise - slow) * inp.y) * k;
     if (e.bush) tgt = Math.min(tgt, 8);
-    e.vs = toward(e.vs, tgt, (e.vs < tgt ? 13 * (1.12 - e.vs / (p.max * Math.max(1, k))) : e.bush ? 32 : inp.y < 0 ? 13 : 6) * dt);
+    if (inp.back) tgt = -CHASER.back; // 振り返って坂を駆け上がる
+    e.vs = toward(e.vs, tgt, (e.vs < tgt ? 13 * (1.12 - e.vs / (p.max * Math.max(1, k))) : e.bush ? 32 : inp.back ? 20 : inp.y < 0 ? 13 : 6) * dt);
     e.vx = toward(e.vx, inp.x * p.lat + c.bend(e.s) * e.vs, p.latAcc * dt);
     if (inp.pounce) { e.st = 'lunge'; e.t = 0.42; e.vs = Math.max(e.vs, 9) + (e.cpu ? 4 : 6); e.vy = 4; e.h = 0.05; e.ev = 'lunge'; }
   }
@@ -162,7 +164,7 @@ export function stepChaser(c, e, inp, dt = DT) {
     for (const o of c.near(e.s - 2, e.s + 2)) {
       if (o.type === 'ramp') { if (e.h <= 0 && Math.abs(e.x - o.x) < o.hw && Math.abs(e.s - o.s) < o.hd) { e.vy = 4; e.h = 0.05; } continue; }
       if (o.id === e.ghost || !hit(o, e, p.r)) continue;
-      if (e.cpu && e.lead > 24) { if (e.h <= 0) { e.vy = 7; e.h = 0.05; } continue; } // 大きく離されたCPUは飛び越える
+      if (e.cpu && (e.lead > 24 || e.vs < -1)) { if (e.h <= 0) { e.vy = 7; e.h = 0.05; } continue; } // 大きく離された・駆け戻り中のCPUは飛び越える
       if (o.type === 'bush') { e.bush = true; continue; }
       e.st = 'trip'; e.t = RULES.tripTime; e.vs = 2; e.vx = 0; e.ghost = o.id; e.ghostT = RULES.tripTime + 1.2; e.ev = 'trip';
       break;
@@ -190,15 +192,15 @@ export function placeBehind(c, e, z) {
 }
 
 // 障害物をよけつつ want へ寄る横入力(-1..1)
-export function steer(c, e, want, look, rad) {
-  const obs = c.near(e.s + 0.3, e.s + look).filter((o) => o.type !== 'ramp' && o.id !== e.ghost);
+export function steer(c, e, want, look, rad, back = false) {
+  const obs = (back ? c.near(e.s - look, e.s - 0.3) : c.near(e.s + 0.3, e.s + look)).filter((o) => o.type !== 'ramp' && o.id !== e.ghost);
   const u0 = e.x - c.center(e.s), w = c.half(e.s) - rad;
   let best = u0, bc = 1e9;
   for (let u = -w; u <= w; u += 0.5) {
     let cost = Math.abs(u - want) + 0.25 * Math.abs(u - u0);
     for (const o of obs) {
       const g = o.hw + rad + 0.35 - Math.abs(u - o.u);
-      if (g > 0) cost += (o.type === 'bush' ? 8 : 25) * (1.2 - (o.s - e.s) / look / 1.2) + g;
+      if (g > 0) cost += (o.type === 'bush' ? 8 : 25) * (1.2 - Math.abs(o.s - e.s) / look / 1.2) + g;
     }
     if (cost < bc) { bc = cost; best = u; }
   }
@@ -219,6 +221,10 @@ export function cpuThink(c, e, z, dt = DT) {
   if (a.offT <= 0) { a.offT = 1 + a.r() * 1.5; a.off = (a.r() * 2 - 1) * 2.6; }
   const gap = z.s - e.s;
   const off = gap < 5 ? a.off * 0.31 : a.off;
+  // 前に出すぎたら駆け戻り、チーズが近づいたら向き直って並走する
+  const turn = 5 + Math.max(0, z.vs) * 0.45;
+  a.back = -gap > (a.back ? turn : turn + 4);
+  if (a.back) return { x: steer(c, e, z.x - c.center(z.s) + off, 9, CHASER.r, true), y: -1, back: true, pounce: false };
   const inp = { x: steer(c, e, (gap > 25 ? 0 : z.x - c.center(z.s) + clamp((z.vx - c.bend(z.s) * z.vs) * 0.05, -2, 2)) + off, Math.max(13, e.vs * 0.95), CHASER.r), y: gap < -6 ? -1 : gap < -1 ? -0.56 : 1, pounce: false };
   if (e.st === 'run' && gap > 0.2 && gap < 3.2 && Math.abs(z.x - e.x) < 1.5) {
     a.aim += dt;

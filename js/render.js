@@ -1,7 +1,7 @@
-import * as T from '../vendor/three.min.js?v=7fbef169';
-import { rng } from './sim.js?v=7fbef169';
-import { textures, wrapMat, mesh, noise, clamp, mix, smooth, smin } from './sculpt.js?v=7fbef169';
-import { Runner } from './runner.js?v=7fbef169';
+import * as T from '../vendor/three.min.js?v=6e73bc2d';
+import { rng, RULES } from './sim.js?v=6e73bc2d';
+import { textures, wrapMat, mesh, noise, clamp, mix, smooth, smin } from './sculpt.js?v=6e73bc2d';
+import { Runner } from './runner.js?v=6e73bc2d';
 
 const CH = 26, HAZE = 0x9dbcc4, UP = new T.Vector3(0, 1, 0);
 const SUN = new T.Vector3(-0.52, 0.72, 0.3).normalize();
@@ -98,6 +98,13 @@ function logGeo(hw) {
 }
 
 // 品質段階: [画素密度, 草の見える区画数, 影の解像度]
+function goalTex() {
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 128; const g = c.getContext('2d');
+  g.fillStyle = '#c4261d'; g.fillRect(0, 0, 1024, 128);
+  for (let x = 0; x < 32; x++) for (let y = 0; y < 4; y++) if (x < 8 || x > 23) { g.fillStyle = (x + y) % 2 ? '#1c1c1e' : '#f6f2e8'; g.fillRect(x * 32, y * 32, 32, 32); }
+  g.fillStyle = '#fff8e4'; g.font = '900 96px "Hiragino Sans","BIZ UDPGothic","Yu Gothic","Noto Sans JP","Noto Sans CJK JP",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('ゴール', 512, 68);
+  const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; t.anisotropy = 8; return t;
+}
 const Q = [[2, 3, 1536], [1.6, 3, 1536], [1.3, 2, 1024]];
 export class View {
   constructor(canvas) {
@@ -267,7 +274,16 @@ export class View {
       g.add(m); this.inst(g, G.petal, M.petal, fl, false);
     }
     for (const o of c.near(s0 - 3, s0 + CH + 3)) if (o.s >= s0 && o.s < s0 + CH) { yield; g.add(this.obstacle(o)); }
+    if (RULES.goal >= s0 && RULES.goal < s0 + CH) g.add(this.gate(RULES.goal));
     this.scene.add(g); this.chunks.set(k, g);
+  }
+  gate(s) { // ゴールの門
+    const g = new T.Group(), c = this.c, w = c.half(s) + 0.2, x0 = c.center(s), M = this.M;
+    M.goal ||= new T.MeshStandardMaterial({ map: goalTex(), roughness: 0.8 });
+    const a = V1.set(x0 - w, this.y(s, x0 - w), -s).clone(), b = V1.set(x0 + w, this.y(s, x0 + w), -s).clone();
+    for (const p of [a, b]) { const m = new T.Mesh(this.G.box, M.fence); m.scale.set(0.28, 6.4, 0.28); m.position.set(p.x, p.y + 2.9, p.z); m.castShadow = true; g.add(m); }
+    const m = new T.Mesh(this.G.box, [M.fence, M.fence, M.fence, M.fence, M.goal, M.fence]); m.scale.set(a.distanceTo(b), 2 * w / 8, 0.12); m.position.copy(a).add(b).multiplyScalar(0.5); m.position.y += 5.1; m.rotation.z = Math.atan2(b.y - a.y, 2 * w); m.castShadow = true; g.add(m);
+    return g;
   }
   obstacle(o) {
     const g = new T.Group(), M = this.M, G = this.G, r = rng(o.id * 71 + 5);
@@ -322,8 +338,11 @@ export class View {
     const all = [v.chaser, ...v.cpus];
     this.people.forEach((p, i) => {
       const e = all[i]; p.root.visible = !!e; if (!e) return;
-      p.pose(e, dt, v.still, clamp((this.y(e.s - 0.5, e.x) - this.y(e.s + 0.5, e.x)), -0.1, 0.55));
-      p.root.position.set(e.x, this.y(e.s, e.x) + (v.still ? 0 : e.h * 0.7), -e.s); p.root.rotation.set(0, -Math.atan2(e.vx, Math.max(8, e.vs)) * 0.9, 0);
+      const back = e.vs < -0.5, sl = this.y(e.s - 0.5, e.x) - this.y(e.s + 0.5, e.x);
+      p.pose(back ? { ...e, vs: -e.vs, vx: -e.vx } : e, dt, v.still, clamp(back ? -sl : sl, -0.45, 0.55));
+      const yaw = back ? Math.PI - Math.atan2(e.vx, Math.max(4, -e.vs)) * -0.9 : -Math.atan2(e.vx, Math.max(8, e.vs)) * 0.9;
+      p.yaw = this.snapped || p.yaw === undefined ? yaw : p.yaw + (yaw - p.yaw) * Math.min(1, dt * 11);
+      p.root.position.set(e.x, this.y(e.s, e.x) + (v.still ? 0 : e.h * 0.7), -e.s); p.root.rotation.set(0, p.yaw, 0);
       if (e.st === 'miss' || e.st === 'trip' || v.still) { this.normal(e.s, e.x, V2, 0.6); p.root.quaternion.premultiply(D.quaternion.setFromUnitVectors(UP, V2)); }
       if (e.st === 'miss' && e.vs > 5 && Math.random() < dt * 25) this.puff(e.s, e.x, 0.05, 2);
     });

@@ -1,6 +1,6 @@
 // 追っ手: 滑らかな人体を作り、骨で動かす
-import * as T from '../vendor/three.min.js?v=7fbef169';
-import { mesh, smin, cone, ell, wrapMat, noise, mix, smooth, clamp } from './sculpt.js?v=7fbef169';
+import * as T from '../vendor/three.min.js?v=6e73bc2d';
+import { mesh, smin, cone, ell, wrapMat, noise, mix, smooth, clamp } from './sculpt.js?v=6e73bc2d';
 
 // 基本姿勢の関節位置(正面は -z)
 const J = { hips: [0, 0.95, 0], chest: [0, 1.2, 0], head: [0, 1.52, 0] };
